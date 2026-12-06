@@ -41,3 +41,7 @@ samples/     sample Magento exception.log for the triage demo mode
 ## Support
 
 Questions and feature requests: open an issue in this repository or contact miniOrange support.
+
+## License
+
+[Apache License 2.0](LICENSE)
