@@ -1,0 +1,1786 @@
+{
+  "name": "Magento daily store report with AI insights and fact-checking (miniOrange MCP)",
+  "nodes": [
+    {
+      "id": "71411ad0-0671-441d-a064-acb9e4254c26",
+      "name": "▶️ Run Daily Report (Manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "bc18ed29-cb0b-444a-a356-5818b9eb8136",
+      "name": "🌐 Run Daily Report (Webhook)",
+      "webhookId": "980b4909-702a-4116-b963-3e5e28f050bd",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "path": "magento-daily-report",
+        "httpMethod": "GET",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "basicAuth"
+      }
+    },
+    {
+      "id": "26bb0cbe-d628-4e9b-9da2-7eb080af5028",
+      "name": "⚙️ Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        290,
+        390
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1091554-efce-4f64-b80f-2e9dac2d6a69",
+              "name": "mcp_url",
+              "value": "https://YOUR-MAGENTO-STORE/index.php/mcp/index/index",
+              "type": "string"
+            },
+            {
+              "id": "ef5b5111-5034-4029-8c21-68c64e998142",
+              "name": "store_name",
+              "value": "My Magento Store",
+              "type": "string"
+            },
+            {
+              "id": "08d70bcc-391e-4c65-b92c-d28fa364a2d8",
+              "name": "report_date",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "0096ba78-9a20-4f02-9c1c-a1aca4ca8409",
+              "name": "low_stock_threshold",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "7440fcde-9b68-4d49-9257-cf4a055712d0",
+              "name": "enable_jira",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "9c0c1c2e-7f96-493e-b034-bf1b5ebc9bdb",
+              "name": "jira_base",
+              "value": "https://YOUR-COMPANY.atlassian.net",
+              "type": "string"
+            },
+            {
+              "id": "1f7d7ed1-3676-4892-b335-73c7441c8949",
+              "name": "jira_project",
+              "value": "OPS",
+              "type": "string"
+            },
+            {
+              "id": "411c37df-af14-4273-a683-3c10c639857a",
+              "name": "exclude_statuses",
+              "value": "pending,pending_payment,payment_review,holded,canceled",
+              "type": "string"
+            },
+            {
+              "id": "1954e672-60ab-448f-aa91-53606b46a1b1",
+              "name": "small_sample_orders",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "a78593ac-cdfc-4d78-80ee-8a5f98225b32",
+              "name": "slack_webhook_url",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "aca6e66b-abf4-449b-a2a4-f94e9711a855",
+              "name": "report_url",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d0665b8e-10f3-4f46-805c-e214cbcd36b4",
+      "name": "📅 Plan Reporting Periods",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const cfg = $input.first().json;\nconst fmt = d => d.toISOString().slice(0, 10);\nconst add = (d, n) => new Date(d.getTime() + n * 864e5);\nconst valid = s => { if (typeof s !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && fmt(d) === s; };\nlet q = {}; try { q = $('🌐 Run Daily Report (Webhook)').first().json.query || {}; } catch (e) { /* manual or scheduled run */ }\n// Magento stores order times in UTC and the MCP sales tools filter by UTC calendar date,\n// so every \"day\" in this report is a UTC day. Default = yesterday (UTC), the last complete day.\n// Override: webhook ?date=YYYY-MM-DD  >  Config.report_date\nconst picked = valid(q.date) ? q.date : valid(cfg.report_date) ? cfg.report_date : fmt(add(new Date(fmt(new Date()) + 'T00:00:00Z'), -1));\nconst date_source = valid(q.date) ? 'webhook ?date=' : valid(cfg.report_date) ? 'Config.report_date' : 'last complete day';\nconst base = new Date(picked + 'T00:00:00Z');\nconst days = []; for (let i = 6; i >= 0; i--) days.push(fmt(add(base, -i)));\nconst wd = base.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });\nreturn [{ json: {\n  today: fmt(base), weekday: wd, same_day_last_week: fmt(add(base, -7)),\n  w7_from: fmt(add(base, -6)), w7_to: fmt(base),\n  p7_from: fmt(add(base, -13)), p7_to: fmt(add(base, -7)),\n  days, generated_at: new Date().toISOString(), timezone: 'UTC', date_source,\n  invalid_date: q.date && !valid(q.date) ? String(q.date).slice(0, 40) : null\n} }];\n"
+      }
+    },
+    {
+      "id": "7ec52f39-86f9-478b-91fc-52950b3c44ff",
+      "name": "🆚 MCP · sales_comparison (vs same weekday)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        850,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'sales_comparison', arguments: {period_a_from: $('📅 Plan Reporting Periods').first().json.today, period_a_to: $('📅 Plan Reporting Periods').first().json.today, period_b_from: $('📅 Plan Reporting Periods').first().json.same_day_last_week, period_b_to: $('📅 Plan Reporting Periods').first().json.same_day_last_week} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "00399059-68c8-4aa8-bbd1-919cf9db0fb7",
+      "name": "🆚 MCP · sales_comparison (7d)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1120,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'sales_comparison', arguments: {period_a_from: $('📅 Plan Reporting Periods').first().json.w7_from, period_a_to: $('📅 Plan Reporting Periods').first().json.w7_to, period_b_from: $('📅 Plan Reporting Periods').first().json.p7_from, period_b_to: $('📅 Plan Reporting Periods').first().json.p7_to} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "4a2da657-716e-46ec-bf04-078faf607aef",
+      "name": "🏆 MCP · best_selling_products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1390,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'best_selling_products', arguments: {date_from: $('📅 Plan Reporting Periods').first().json.w7_from, date_to: $('📅 Plan Reporting Periods').first().json.w7_to, limit: 5} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "9348a6ae-bbe0-48dc-bdd2-ad6bb96b43aa",
+      "name": "📦 MCP · find_restock_candidates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1660,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'find_restock_candidates', arguments: {threshold: $('⚙️ Config').first().json.low_stock_threshold, date_from: $('📅 Plan Reporting Periods').first().json.w7_from, date_to: $('📅 Plan Reporting Periods').first().json.w7_to} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "dcd4fec7-08bb-48f2-90e8-17bcd7b76d31",
+      "name": "🚫 MCP · find_out_of_stock_products",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1930,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'find_out_of_stock_products', arguments: {page_size: 20} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "f6d59666-e41e-4503-aa0f-213224034138",
+      "name": "🚨 MCP · find_orders_needing_attention",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2200,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'find_orders_needing_attention', arguments: {page_size: 50} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "e18950a4-c52c-49d4-b0e3-c0398f7cbcde",
+      "name": "🔎 MCP · search_terms_report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2470,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_search_terms_report', arguments: {page_size: 20} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "d72a6dcc-b560-4851-868a-00346e615e62",
+      "name": "🧰 MCP · get_indexer_status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2740,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_get_indexer_status', arguments: {} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "aac529dc-187c-448c-85e5-a83dbe01d705",
+      "name": "✂️ 7 Days",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3010,
+        390
+      ],
+      "parameters": {
+        "jsCode": "return $('📅 Plan Reporting Periods').first().json.days.map(d => ({ json: { day: d } }));"
+      }
+    },
+    {
+      "id": "251e752e-ac85-4f5b-9a34-a8d2ba61bc64",
+      "name": "📆 MCP · sales_summary (per day)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3280,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'sales_summary', arguments: {date_from: $json.day, date_to: $json.day} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "3c047d37-a7e5-4cbf-ad00-e6868fb59f86",
+      "name": "📈 Collect Trend",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3550,
+        390
+      ],
+      "parameters": {
+        "jsCode": "\nconst days = $('📅 Plan Reporting Periods').first().json.days;\nconst out = $input.all().map((it, i) => {\n  const r = it.json; const t = r?.result?.content?.[0]?.text;\n  let d = {}; try { d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : {}); } catch(e) {}\n  const m = d.metrics || d;\n  return { day: days[i], orders: Number(m.total_orders ?? 0), revenue: Number(m.total_revenue ?? 0), aov: Number(m.average_order_value ?? 0), ok: !r.error && !r?.result?.isError && d.success !== false };\n});\nreturn [{ json: { trend: out } }];\n"
+      }
+    },
+    {
+      "id": "8bae4501-8d90-4c02-96e8-5727658645ca",
+      "name": "🎯 Pick Drill-down SKUs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3820,
+        390
+      ],
+      "parameters": {
+        "jsCode": "\nconst r = $('🏆 MCP · best_selling_products').first().json;\nconst t = r?.result?.content?.[0]?.text; let d = {}; try { d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : {}); } catch(e) {}\nconst skus = (d.products || []).slice(0, 3).map(p => p.sku).filter(Boolean);\nreturn (skus.length ? skus : [null]).map(s => ({ json: { sku: s } }));\n"
+      }
+    },
+    {
+      "id": "e2597367-306b-450d-9565-8f9dac5096b5",
+      "name": "⭐ MCP · get_product_reviews",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        4090,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_get_product_reviews', arguments: {sku: $json.sku, page_size: 10} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "bdb81bed-5f42-4d3b-b074-8823294d9b3d",
+      "name": "⭐ Collect Reviews",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4360,
+        390
+      ],
+      "parameters": {
+        "jsCode": "\nconst skus = $('🎯 Pick Drill-down SKUs').all().map(i => i.json.sku);\nconst out = $input.all().map((it, i) => {\n  const r = it.json; const t = r?.result?.content?.[0]?.text; let d = {};\n  try { d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : {}); } catch(e) {}\n  const list = d.reviews || d.items || [];\n  const ratings = list.map(v => Number(v.rating ?? v.rating_value ?? v.rating_percent/20)).filter(n => n > 0);\n  return { sku: skus[i], failed: !!(r.error || r?.result?.isError || d.success === false), count: list.length, avg: ratings.length ? Math.round(ratings.reduce((a,b)=>a+b,0)/ratings.length*10)/10 : null,\n           low: list.filter(v => Number(v.rating ?? v.rating_value ?? 5) <= 2).map(v => String(v.title || v.nickname || '').slice(0,80)) };\n}).filter(o => o.sku);\nreturn [{ json: { reviews: out } }];\n"
+      }
+    },
+    {
+      "id": "0bcecf40-da2c-4d0d-9b18-498533a30551",
+      "name": "🧮 Build Metrics Pack",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4630,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const STEPS = [\"🆚 MCP · sales_comparison (vs same weekday)\", \"🆚 MCP · sales_comparison (7d)\", \"🏆 MCP · best_selling_products\", \"📦 MCP · find_restock_candidates\", \"🚫 MCP · find_out_of_stock_products\", \"🚨 MCP · find_orders_needing_attention\", \"🔎 MCP · search_terms_report\", \"🧰 MCP · get_indexer_status\"];\nconst names = { cmpDay: STEPS[0], cmp7: STEPS[1], best: STEPS[2], restock: STEPS[3], oos: STEPS[4], attn: STEPS[5], terms: STEPS[6], idx: STEPS[7] };\nconst sources = {}, source_errors = {};\nconst reasonOf = (r) => {\n  const raw = String(r?.error?.message ?? r?.error ?? r?.result?.content?.[0]?.text ?? r?.message ?? 'unknown error');\n  const code = (raw.match(/^(\\d{3})\\b/) || [])[1];\n  const why = (raw.match(/\\\\?\"reason\\\\?\"\\s*:\\s*\\\\?\"([a-z_]+)/i) || [])[1] || (raw.match(/\\\\?\"message\\\\?\"\\s*:\\s*\\\\?\"([^\"\\\\]{3,120})/) || [])[1];\n  return ((code ? 'HTTP ' + code + ' ' : '') + (why || raw.replace(/\\s+/g, ' ').slice(0, 90))).trim();\n};\nconst payload = (key) => {\n  let r; try { r = $(names[key]).first().json; } catch (e) { sources[key] = 'not run'; return null; }\n  if (!r || r.error || r?.result?.isError) { sources[key] = 'failed'; source_errors[key] = reasonOf(r); return null; }\n  const t = r?.result?.content?.[0]?.text;\n  try { const d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : null);\n    if (d && d.success === false) { sources[key] = 'failed'; source_errors[key] = String(d.error || 'tool error').slice(0, 90); return null; }\n    sources[key] = d ? 'ok' : 'empty'; return d; }\n  catch (e) { sources[key] = 'failed'; source_errors[key] = 'unparseable response'; return null; }\n};\nconst D = {}; for (const k of Object.keys(names)) D[k] = payload(k);\nconst plan = $('📅 Plan Reporting Periods').first().json;\nconst cfg = $('⚙️ Config').first().json;\nconst X = $('🧮 Collect Excluded Orders').first().json.excluded || { orders: [], failed: [], statuses: [], items_by_sku: {} };\nsources.unpaid = X.failed.length === 0 ? 'ok' : X.failed.length < X.statuses.length ? 'partial' : 'failed';\nif (X.failed.length) source_errors.unpaid = 'order search failed for status: ' + X.failed.join(', ');\n// ---- data-quality gate: without the sales sources there is no score, no actions and no AI ----\nconst okCount = Object.values(sources).filter(s => s === 'ok').length, total = Object.keys(sources).length;\nconst data_ok = sources.cmpDay === 'ok' && sources.cmp7 === 'ok' && okCount >= Math.ceil(total / 2);\nconst failure_reasons = [...new Set(Object.values(source_errors))];\nconst trendRaw = $('📈 Collect Trend').first().json.trend || [];\nconst reviews = $('⭐ Collect Reviews').first().json.reviews || [];\n\nconst num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };\nconst r2 = n => Math.round(n * 100) / 100;\nconst pct = (a, b) => b ? Math.round((a - b) / b * 1000) / 10 : null;   // null = no baseline\n\n// ---- PAID basis: Magento's sales tools count every order. Unpaid (pending payment, payment review, on hold)\n//      and cancelled orders are not revenue, so they are subtracted here and reported on their own. ----\nconst paid_basis = sources.unpaid !== 'failed';\nconst isCanceled = o => /cancel/i.test(o.status);\nconst exIn = (from, to) => { const os = paid_basis ? X.orders.filter(o => o.date >= from && o.date <= to) : [];\n  const unpaid = os.filter(o => !isCanceled(o)), canc = os.filter(isCanceled);\n  return { orders: os.length, revenue: r2(os.reduce((s, o) => s + o.total, 0)), unpaid_orders: unpaid.length, unpaid_revenue: r2(unpaid.reduce((s, o) => s + o.total, 0)),\n           canceled_orders: canc.length, canceled_revenue: r2(canc.reduce((s, o) => s + o.total, 0)), ids: os.map(o => o.id) }; };\nconst metr = (m, from, to) => { const g = { orders: num(m?.total_orders), revenue: r2(num(m?.total_revenue)) }; const e = exIn(from, to);\n  const orders = Math.max(0, g.orders - e.orders), revenue = r2(Math.max(0, g.revenue - e.revenue));\n  return { orders, revenue, aov: orders ? r2(revenue / orders) : 0, gross_orders: g.orders, gross_revenue: g.revenue, unpaid_orders: e.unpaid_orders, unpaid_revenue: e.unpaid_revenue, canceled_orders: e.canceled_orders, canceled_revenue: e.canceled_revenue }; };\nconst day = metr(D.cmpDay?.period_a?.metrics, plan.today, plan.today), lastWk = metr(D.cmpDay?.period_b?.metrics, plan.same_day_last_week, plan.same_day_last_week);\nconst w7 = metr(D.cmp7?.period_a?.metrics, plan.w7_from, plan.w7_to), p7 = metr(D.cmp7?.period_b?.metrics, plan.p7_from, plan.p7_to);\nconst trend = trendRaw.map(t => { const e = exIn(t.day, t.day); const orders = Math.max(0, t.orders - e.orders), revenue = r2(Math.max(0, t.revenue - e.revenue));\n  return { day: t.day, orders, revenue, aov: orders ? r2(revenue / orders) : 0, unpaid_revenue: e.unpaid_revenue, ok: t.ok }; });\n\n// Small samples: a 3-order day is noise, not a trend. Day-level % changes are withheld from the AI and the score.\nconst SMALL = Math.max(1, num(cfg.small_sample_orders) || 5);\nconst day_small_sample = day.orders < SMALL || lastWk.orders < SMALL;\nconst week_small_sample = w7.orders < SMALL || p7.orders < SMALL;\n\nconst exSku = X.items_by_sku || {};\nconst best = (D.best?.products || []).map(p => { const sku = String(p.sku ?? ''), ex = exSku[sku] || { qty: 0, revenue: 0 };\n  const gq = num(p.qty_sold ?? p.qty ?? p.qty_ordered), grev = r2(num(p.revenue ?? p.total ?? p.row_total));\n  return { sku, name: String(p.name ?? p.sku ?? ''), qty: Math.max(0, gq - ex.qty), revenue: r2(Math.max(0, grev - ex.revenue)), unpaid_qty: ex.qty }; })\n  .filter(b => b.qty > 0).sort((a, b) => b.qty - a.qty || b.revenue - a.revenue);\n// days of cover = qty on hand / daily velocity (7-day window, paid units). Ignore zero-velocity catalog noise.\nconst restock = (D.restock?.candidates || []).map(c => ({ ...c, paid_sold: Math.max(0, num(c.qty_sold) - (exSku[String(c.sku)]?.qty || 0)) }))\n  .filter(c => c.paid_sold > 0).map(c => {\n  const v = c.paid_sold / 7; const b = best.find(x => x.sku === c.sku); const unit = b && b.qty ? b.revenue / b.qty : 0;\n  return { sku: String(c.sku), name: String(c.name ?? ''), qty: num(c.qty), sold_7d: c.paid_sold, daily_velocity: r2(v),\n           days_of_cover: v ? Math.round(num(c.qty) / v * 10) / 10 : null, suggested_reorder_qty: Math.max(0, Math.ceil(v * 21 - num(c.qty))), weekly_revenue: r2(unit * c.paid_sold) };\n}).sort((a, b) => (a.days_of_cover ?? 999) - (b.days_of_cover ?? 999));\nconst ignoredRestock = (D.restock?.candidates || []).length - restock.length;\nconst oos = (D.oos?.products || []).map(p => ({ sku: String(p.sku ?? ''), name: String(p.name ?? '') }));\nconst oosBest = oos.filter(o => best.some(b => b.sku === o.sku));\nconst now = Date.now();\nconst unpaidIds = new Set(X.orders.filter(o => !isCanceled(o)).map(o => o.id));\nconst isUnpaid = o => unpaidIds.has(o.id) || /^pending|payment_review|holded/i.test(o.status) || o.state === 'new';\nconst attnAll = (D.attn?.orders || []).map(o => {\n  const iso = String(o.created_at || '').replace(' ', 'T') + 'Z';\n  return { id: String(o.increment_id ?? ''), total: r2(num(o.grand_total)), status: String(o.status ?? ''), state: String(o.state ?? ''), reason: String(o.attention_reason ?? ''),\n           age_days: Math.round((now - Date.parse(iso)) / 864e5 * 10) / 10 };\n}).filter(o => !/cancel|closed|complete/i.test(o.status));\nconst attnRecent = attnAll.filter(o => o.age_days >= 2 && o.age_days <= 30).sort((a, b) => b.total - a.total);\nconst paidLate = attnRecent.filter(o => !isUnpaid(o));            // paid and not shipped: a real fulfilment problem\nconst unpaidAging = attnRecent.filter(isUnpaid);                   // money not received: chase payment or cancel, NEVER ship\nconst attnStale = attnAll.filter(o => o.age_days > 30);\nunpaidAging.forEach(o => unpaidIds.add(o.id));\nconst terms = (D.terms?.terms || []).map(t => ({ term: String(t.query_text ?? ''), results: num(t.num_results), searches: num(t.popularity) })).filter(t => t.term);\nconst zeroResult = terms.filter(t => t.results === 0).sort((a, b) => b.searches - a.searches);\nconst idx = (D.idx?.indexers || []).map(i => ({ id: String(i.indexer_id ?? ''), title: String(i.title ?? ''), status: String(i.status ?? ''), updated: String(i.updated ?? '') }));\nconst badIdx = idx.filter(i => i.status.toLowerCase() !== 'valid');\nconst lowCover = restock.filter(r => r.days_of_cover !== null && r.days_of_cover < 7);\nconst revenueAtRisk = r2(lowCover.reduce((s, r) => s + r.weekly_revenue, 0));\n\nconst kpis = {\n  basis: paid_basis ? 'paid orders only (unpaid and cancelled orders excluded)' : 'ALL orders incl. unpaid (unpaid-order lookup failed)',\n  report_day: plan.today, weekday: plan.weekday, compared_with: plan.same_day_last_week, dates: 'UTC calendar days',\n  day, same_weekday_last_week: lastWk, week: w7, prev_week: p7, day_small_sample, week_small_sample,\n  day_rev_pct: pct(day.revenue, lastWk.revenue), day_orders_pct: pct(day.orders, lastWk.orders), day_aov_pct: pct(day.aov, lastWk.aov),\n  w_rev_pct: pct(w7.revenue, p7.revenue), w_orders_pct: pct(w7.orders, p7.orders), w_aov_pct: pct(w7.aov, p7.aov),\n  unpaid_7d_orders: w7.unpaid_orders, unpaid_7d_revenue: w7.unpaid_revenue, canceled_7d_orders: w7.canceled_orders, canceled_7d_revenue: w7.canceled_revenue,\n  low_cover_skus: lowCover.length, oos_bestsellers: oosBest.length, weekly_revenue_at_risk: revenueAtRisk,\n  paid_orders_past_sla: paidLate.length, unpaid_orders_awaiting_payment: unpaidAging.length, attention_stale: attnStale.length,\n  zero_result_searches: sources.terms === 'ok' ? zeroResult.length : null, indexers_not_valid: sources.idx === 'ok' ? badIdx.length : null,\n  null_means: 'data unavailable (source failed) - never report it as good news'\n};\n\n// ---- explainable, rules-based health score (the AI explains it but cannot change it) ----\nconst wr = kpis.w_rev_pct ?? 0, dr = kpis.day_rev_pct ?? 0;\nconst comp = [\n  { name: 'Sales momentum (7d vs prior 7d)', max: 30, score: week_small_sample ? null : wr >= 0 ? 30 : wr > -10 ? 22 : wr > -25 ? 12 : 5, note: week_small_sample ? 'too few orders to score' : kpis.w_rev_pct === null ? 'no prior-week baseline' : `${wr}% paid revenue` },\n  { name: `${plan.weekday} vs last ${plan.weekday}`, max: 15, score: day_small_sample ? null : dr >= 0 ? 15 : dr > -20 ? 10 : dr > -40 ? 5 : 0, note: day_small_sample ? `small sample (${day.orders} vs ${lastWk.orders} paid orders) — not scored` : kpis.day_rev_pct === null ? 'no baseline' : `${dr}% paid revenue` },\n  { name: 'Stock health', max: 25, score: Math.max(0, 25 - lowCover.length * 8 - oosBest.length * 6), note: `${lowCover.length} SKU(s) under 7 days cover, ${oosBest.length} bestseller(s) out of stock` },\n  { name: 'Fulfilment', max: 20, score: Math.max(0, 20 - paidLate.length * 4 - Math.min(5, attnStale.length)), note: `${paidLate.length} paid order(s) past 48h SLA, ${attnStale.length} stale (>30 days); ${unpaidAging.length} unpaid not counted` },\n  { name: 'Platform', max: 10, score: sources.idx === 'ok' ? Math.max(0, 10 - badIdx.length * 5) : null, note: sources.idx === 'ok' ? `${badIdx.length} indexer(s) not valid` : 'indexer status unavailable — not scored' },\n];\nconst scored = comp.filter(c => c.score !== null);\nconst maxSum = scored.reduce((s, c) => s + c.max, 0);\nconst score = maxSum ? Math.round(scored.reduce((s, c) => s + c.score, 0) / maxSum * 100) : 0;\nconst health = data_ok ? { score, label: score >= 80 ? 'Healthy' : score >= 60 ? 'Needs attention' : 'At risk', components: comp, scaled_from: maxSum }\n                       : { score: null, label: 'Data unavailable', components: [] };\nconst no_sales_in_window = data_ok && w7.orders === 0;\n\nconst anomalies = [];\nif (no_sales_in_window) anomalies.push(`No paid orders in the 7-day window ${plan.w7_from} → ${plan.w7_to}`);\nif (!day_small_sample && kpis.day_rev_pct !== null && kpis.day_rev_pct <= -30) anomalies.push(`${plan.weekday} paid revenue ${kpis.day_rev_pct}% vs last ${plan.weekday}`);\nif (!week_small_sample && kpis.w_rev_pct !== null && kpis.w_rev_pct <= -15) anomalies.push(`7-day paid revenue ${kpis.w_rev_pct}% vs prior 7 days`);\nif (w7.unpaid_orders) anomalies.push(`${w7.unpaid_orders} unpaid order(s) worth $${w7.unpaid_revenue} in the last 7 days — not counted as revenue`);\nlowCover.forEach(r => anomalies.push(`${r.name} (${r.sku}) has ${r.days_of_cover} days of stock left`));\nif (oosBest.length) anomalies.push('Bestseller out of stock: ' + oosBest.map(o => o.sku).join(', '));\nif (zeroResult.length) anomalies.push(`${zeroResult.length} search term(s) return zero results`);\n\nconst failNote = `Live store data could not be loaded: ${okCount}/${total} data sources succeeded${failure_reasons.length ? ' (' + failure_reasons.slice(0, 2).join('; ') + ')' : ''}.`;\nconst FAIL_FB = { sales: { headline: failNote, insights: [], anomalies: [], opportunities: [] }, inventory: { headline: failNote, restock: [], stockout_risk: 'Unknown — data unavailable', dead_stock_or_other_notes: [] },\n  ops: { headline: failNote, issues: [], demand_signals: [] }, chief: { executive_summary: failNote + ' No health score or actions were produced. Fix the MCP connection and re-run.', wins: [], risks: failure_reasons.length ? failure_reasons : ['MCP sources failed'], actions: [] } };\nconst dayPct = v => day_small_sample ? 'n/a (small sample)' : (v ?? 'n/a') + '%';\nconst fallback = !data_ok ? FAIL_FB : {\n  sales: { headline: `${plan.weekday}: $${day.revenue} paid revenue from ${day.orders} orders (${dayPct(kpis.day_rev_pct)} vs last ${plan.weekday}). 7-day paid revenue ${kpis.w_rev_pct ?? 'n/a'}%.`,\n    insights: [{ title: `vs last ${plan.weekday}`, detail: `${day.orders} paid orders / $${day.revenue} vs ${lastWk.orders} / $${lastWk.revenue}`, impact: day_small_sample ? 'neutral' : dr >= 0 ? 'positive' : 'negative', metric: dayPct(kpis.day_rev_pct) },\n               { title: '7 days vs prior 7 days', detail: `$${w7.revenue} from ${w7.orders} paid orders vs $${p7.revenue} from ${p7.orders}`, impact: (kpis.w_rev_pct ?? 0) >= 0 ? 'positive' : 'negative', metric: (kpis.w_rev_pct ?? 'n/a') + '%' },\n               ...(w7.unpaid_orders ? [{ title: 'Unpaid orders (not revenue)', detail: `${w7.unpaid_orders} unpaid order(s) worth $${w7.unpaid_revenue} in the last 7 days`, impact: 'negative', metric: '$' + w7.unpaid_revenue }] : [])],\n    anomalies, opportunities: best[0] ? [`${best[0].name} is the top seller (${best[0].qty} paid units in 7 days)`] : [] },\n  inventory: { headline: `${lowCover.length} SKU(s) under 7 days of cover; $${revenueAtRisk}/week at risk.`,\n    restock: lowCover.slice(0, 5).map(r => ({ sku: r.sku, name: r.name, urgency: r.days_of_cover < 3 ? 'critical' : 'high', reorder_qty: r.suggested_reorder_qty, reason: `${r.qty} left, selling ${r.daily_velocity}/day (${r.days_of_cover} days of cover)` })),\n    stockout_risk: revenueAtRisk ? `About $${revenueAtRisk} of weekly revenue depends on SKUs that run out within 7 days` : 'No bestseller is close to running out', dead_stock_or_other_notes: [] },\n  ops: { headline: `${paidLate.length} paid order(s) past the 48h SLA, ${unpaidAging.length} unpaid awaiting payment, ${attnStale.length} stale; ${zeroResult.length} zero-result search(es).`,\n    issues: [...paidLate.slice(0, 3).map(o => ({ area: 'fulfilment', issue: `Paid order ${o.id} ($${o.total}) not shipped after ${o.age_days} days`, severity: 'high', recommended_action: 'Ship today or contact the customer' })),\n             ...(unpaidAging.length ? [{ area: 'fulfilment', issue: `${unpaidAging.length} unpaid order(s) older than 48h (${unpaidAging.slice(0, 3).map(o => o.id).join(', ')})`, severity: 'medium', recommended_action: 'Chase payment or cancel. Do not ship until payment is confirmed' }] : []),\n             ...(attnStale.length ? [{ area: 'cleanup', issue: `${attnStale.length} orders older than 30 days still open`, severity: 'low', recommended_action: 'Cancel or close stale orders' }] : []),\n             ...zeroResult.slice(0, 2).map(t => ({ area: 'search', issue: `\"${t.term}\" searched ${t.searches}x with zero results`, severity: 'medium', recommended_action: 'Add a synonym/redirect or stock the product' }))],\n    demand_signals: zeroResult.slice(0, 3).map(t => `Shoppers want \"${t.term}\" but find nothing`) },\n  chief: { executive_summary: `Store health ${score}/100 (${health.label}). ${anomalies.slice(0, 2).join('; ') || 'No major anomalies.'}`, wins: !week_small_sample && wr > 0 ? [`7-day paid revenue up ${wr}%`] : [], risks: anomalies,\n    actions: [...lowCover.slice(0, 1).map(r => ({ priority: 'P1', action: `Reorder ${r.suggested_reorder_qty} units of ${r.name}`, owner: 'Merchandising', why: `${r.days_of_cover} days of stock left`, expected_impact: `Protect ~$${r.weekly_revenue}/week` })),\n              ...paidLate.slice(0, 1).map(o => ({ priority: 'P1', action: `Ship paid order ${o.id}`, owner: 'Operations', why: `Paid, not shipped after ${o.age_days} days`, expected_impact: `$${o.total} order protected` })),\n              ...(unpaidAging.length ? [{ priority: 'P2', action: `Chase payment or cancel ${unpaidAging.length} unpaid order(s); do not ship`, owner: 'Operations', why: `Payment not received after 48h`, expected_impact: 'Avoid shipping unpaid or fraudulent orders' }] : [])] }\n};\n\nconst P = (m) => ({ orders: m.orders, revenue: m.revenue, aov: m.aov });\nconst slices = {\n  sales: {\n    basis: kpis.basis,\n    [`report_day ${plan.weekday} ${plan.today}`]: P(day), [`same_weekday_last_week ${plan.same_day_last_week}`]: P(lastWk),\n    [`this_7_days ${plan.w7_from}..${plan.w7_to}`]: P(w7), [`previous_7_days ${plan.p7_from}..${plan.p7_to}`]: P(p7),\n    pct_change: { report_day_vs_same_weekday_last_week: day_small_sample ? 'withheld: small sample, do not describe a daily change' : { revenue: kpis.day_rev_pct, orders: kpis.day_orders_pct, aov: kpis.day_aov_pct },\n                  this_7_days_vs_previous_7_days: week_small_sample ? 'withheld: small sample' : { revenue: kpis.w_rev_pct, orders: kpis.w_orders_pct, aov: kpis.w_aov_pct }, null_means: 'no baseline' },\n    unpaid_and_canceled_NOT_revenue: { this_7_days: { unpaid_orders: w7.unpaid_orders, unpaid_value: w7.unpaid_revenue, canceled_orders: w7.canceled_orders, canceled_value: w7.canceled_revenue } },\n    daily_trend_this_7_days_paid: trend.map(t => ({ day: t.day, orders: t.orders, revenue: t.revenue })), bestsellers_this_7_days_paid_units: best.map(b => ({ sku: b.sku, name: b.name, qty: b.qty, revenue: b.revenue })), rule_anomalies: anomalies,\n    note: no_sales_in_window ? 'There were no paid orders in the 7-day window; say so plainly.' : '' },\n  inventory: { low_stock_with_paid_sales: restock.slice(0, 10), zero_velocity_candidates_ignored: ignoredRestock, out_of_stock: oos.slice(0, 10), bestsellers_paid_units: best.map(b => ({ sku: b.sku, name: b.name, qty: b.qty, revenue: b.revenue })), weekly_revenue_at_risk: revenueAtRisk },\n  ops: { counts: { paid_orders_past_48h_sla: paidLate.length, unpaid_orders_older_than_48h: unpaidAging.length, stale_open_orders: attnStale.length, showing_first: 10 },\n         paid_orders_past_48h_sla_SHIP_THESE: paidLate.slice(0, 10), unpaid_orders_awaiting_payment_DO_NOT_SHIP: unpaidAging.slice(0, 10).map(o => ({ id: o.id, total: o.total, status: o.status, age_days: o.age_days })),\n         stale_open_orders_count: attnStale.length, zero_result_searches: sources.terms === 'ok' ? zeroResult.slice(0, 8).map(t => ({ term: t.term, times_searched: t.searches, products_found: 0 })) : 'UNAVAILABLE', indexers_not_valid: sources.idx === 'ok' ? badIdx : 'UNAVAILABLE',\n         indexer_status_available: sources.idx === 'ok', search_terms_available: sources.terms === 'ok' }\n};\nconst known_refs = [...new Set([...best.map(b => b.sku), ...(D.best?.products || []).map(p => String(p.sku ?? '')), ...(D.restock?.candidates || []).map(c => String(c.sku ?? '')), ...oos.map(o => o.sku), ...reviews.map(r => r.sku),\n  ...attnAll.map(o => o.id), ...X.orders.map(o => o.id), ...terms.map(t => t.term)].filter(Boolean))];\nconst data_quality = { data_ok, sources_ok: okCount, sources_total: total, failed_sources: Object.keys(sources).filter(k => sources[k] !== 'ok'), failure_reasons, no_sales_in_window,\n  trend_days_failed: trend.filter(t => t.ok === false).length, paid_basis, unpaid_list_truncated: !!X.truncated, unpaid_item_lookups_failed: X.lookups_failed || 0, unpaid_item_lookups_skipped: X.lookups_skipped || 0 };\nreturn [{ json: { pack: { date: plan.today, weekday: plan.weekday, compared_with: plan.same_day_last_week, store: cfg.store_name, generated_at: plan.generated_at,\n  kpis, health, trend, best, restock, lowCover, oos, paidLate, unpaidAging, attnStale: attnStale.length, terms, zeroResult, idx, bad_idx: badIdx, reviews, anomalies,\n  unpaid_ids: [...unpaidIds], sources, source_errors, sources_ok: okCount, sources_total: total, slices, fallback,\n  data_ok, data_quality, known_refs, date_source: plan.date_source, invalid_date: plan.invalid_date || null, w7_from: plan.w7_from, w7_to: plan.w7_to } } }];\n"
+      }
+    },
+    {
+      "id": "39caef01-d767-4c4c-9e9a-1cfcb690e277",
+      "name": "📈 Agent 1 · Sales Analyst",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        4930,
+        390
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Today is ' + $('🧮 Build Metrics Pack').first().json.pack.date + '. Data:\\n' + JSON.stringify($('🧮 Build Metrics Pack').first().json.pack.slices.sales) }}",
+        "options": {
+          "systemMessage": "You are the Sales Analyst agent for an e-commerce store, in the style of Shopify's daily analytics. You receive the report day's revenue, orders and AOV compared with the SAME WEEKDAY LAST WEEK (not yesterday, to remove weekday seasonality), the last 7 days vs the prior 7 days, a 7-day trend and bestsellers. Small stores have noisy daily numbers: if either day has fewer than 5 orders call it a small sample and lean on the 7-day comparison instead, and never claim an outage or checkout failure unless the data shows zero orders for several days. Find what changed, why it likely changed, and what to do. Keep every string short (max 30 words). Respond with ONLY one raw JSON object - no markdown fences, no commentary, no <think> text. Only mention SKUs, order numbers and products that appear in the input; never guess a SKU. Field names mean exactly what they say (times_searched = how often shoppers searched; products_found = how many products matched). An empty list means there is nothing to report, not a data problem. Be specific: cite real numbers, SKUs, order ids from the data. Never invent data that is not in the input. If data is missing, say so. Schema: {\"headline\":string(<=140 chars),\"insights\":[{\"title\":string,\"detail\":string,\"impact\":\"positive\"|\"negative\"|\"neutral\",\"metric\":string}] (3-5 items),\"anomalies\":[string],\"opportunities\":[string]} PERIODS: keys name their period explicitly (report_day, same_weekday_last_week, this_7_days, previous_7_days); never attribute a 7-day figure (bestsellers, trend, this_7_days) to the report day, and never call this_7_days figures 'last week'. MONEY RULE: every revenue, order and AOV figure is PAID orders only. Unpaid (pending payment) and cancelled orders are listed separately: they are never revenue, never a win and never growth. SAMPLE RULE: if a % change says 'withheld: small sample', do not describe a daily change at all. Quote numbers exactly as given; never compute new numbers."
+        }
+      }
+    },
+    {
+      "id": "a06e77c6-1bd0-45d6-9f4e-b41e336ac57a",
+      "name": "🧠 AI Chat Model #1",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        4930,
+        640
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 1500,
+          "temperature": 0.2,
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "4b56496e-28a7-4293-a505-2525fd0716bc",
+      "name": "🧮 Parse · Sales Analyst",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5260,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const KEY = 'sales';\nconst PREV = '';\nconst pack = $('🧮 Build Metrics Pack').first().json.pack;\nconst inp = $input.first().json;\nconst prev = PREV ? $(PREV).first().json : { agents: {}, modes: {}, errors: {}, grounding: {} };\nconst agents = { ...prev.agents }, modes = { ...prev.modes }, errors = { ...prev.errors }, grounding = { ...(prev.grounding || {}) };\n\n// 1) Extract the answer object. Handles <think>, fences, prose (incl. stray braces) and token-limit truncation.\nfunction extractJSON(raw) {\n  let t = String(raw ?? '');\n  const lo = t.toLowerCase(), ci = lo.lastIndexOf('</think>');\n  if (ci >= 0) t = t.slice(ci + 8);\n  else if (lo.includes('<think>')) return null;            // cut off while still reasoning: any JSON in there is a draft\n  t = t.replace(/```(?:json)?/gi, '');\n  for (let s = t.indexOf('{'); s >= 0; s = t.indexOf('{', s + 1)) {\n    const stack = []; let inStr = false, esc = false, closed = false, cut = null;\n    for (let i = s; i < t.length; i++) {\n      const c = t[i];\n      if (inStr) { if (esc) esc = false; else if (c === '\\\\') esc = true; else if (c === '\"') inStr = false; continue; }\n      if (c === '\"') inStr = true;\n      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');\n      else if (c === ',') cut = { at: i, closers: stack.slice().reverse().join('') };\n      else if (c === '}' || c === ']') {\n        stack.pop();\n        if (!stack.length) {\n          closed = true;\n          const body = t.slice(s, i + 1);\n          for (const b of [body, body.replace(/,\\s*([\\]}])/g, '$1').replace(/[“”]/g, '\"')]) {\n            try { const o = JSON.parse(b); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: false }; } catch (e) {}\n          }\n          break;\n        }\n      }\n    }\n    if (!closed && cut) {                                    // ran off the end: drop the partial element, close brackets\n      try { const o = JSON.parse(t.slice(s, cut.at) + cut.closers); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: true }; } catch (e) {}\n    }                                                        // else keep scanning (a stray '{' in prose must not hide the answer)\n  }\n  return null;\n}\n// A repaired (truncated) object is only trusted if the fields that matter survived\nconst COMPLETE = {\n  sales: o => o.headline && Array.isArray(o.insights) && o.insights.length,\n  inventory: o => o.headline && Array.isArray(o.restock),\n  ops: o => o.headline && Array.isArray(o.issues),\n  chief: o => o.executive_summary && Array.isArray(o.actions) && o.actions.length\n};\n// 2) Validate + coerce to the schema the page expects; null => rules fallback\nconst S = v => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);\nconst A = v => Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);\nconst AS = v => A(v).map(S).filter(Boolean).slice(0, 8);\nconst O = v => A(v).filter(x => x && typeof x === 'object' && !Array.isArray(x));\nconst oneOf = (v, list, d) => { const s = String(v ?? '').trim().toLowerCase(); return list.find(x => x.toLowerCase() === s) || d; };\nconst owner = v => { const s = String(v ?? '').toLowerCase();\n  return /merch|inventory|stock|buy/.test(s) ? 'Merchandising' : /market|seo|search|promo/.test(s) ? 'Marketing' : /eng|dev|tech|platform|index/.test(s) ? 'Engineering' : /support|cx|customer|service/.test(s) ? 'Support' : 'Operations'; };\nconst prio = v => { const m = String(v ?? '').match(/([0-3])/); return m ? 'P' + Math.max(1, Number(m[1])) : 'P2'; };   // P0 -> P1\nconst qty = v => Math.max(0, Math.round(parseFloat(String(v ?? '').replace(/[^0-9.\\-]/g, '')) || 0));\nconst withSales = new Set(arr(pack.restock).map(r => String(r.sku)));\nfunction arr(x) { return Array.isArray(x) ? x : []; }\nconst V = {\n  sales: o => (o.headline || o.insights) ? { headline: S(o.headline).slice(0, 200),\n    insights: O(o.insights).slice(0, 6).map(i => ({ title: S(i.title), detail: S(i.detail), impact: oneOf(i.impact, ['positive', 'negative', 'neutral'], 'neutral'), metric: S(i.metric) })),\n    anomalies: AS(o.anomalies), opportunities: AS(o.opportunities) } : null,\n  inventory: o => (o.headline || o.restock) ? { headline: S(o.headline).slice(0, 200),\n    restock: O(o.restock).slice(0, 5).map(r => {\n      let u = oneOf(r.urgency, ['critical', 'high', 'medium'], 'medium');\n      if (u !== 'medium' && !withSales.has(String(r.sku))) u = 'medium';      // no recent sales => never urgent\n      return { sku: S(r.sku), name: S(r.name), urgency: u, reorder_qty: qty(r.reorder_qty), reason: S(r.reason) }; }),\n    stockout_risk: S(o.stockout_risk), dead_stock_or_other_notes: AS(o.dead_stock_or_other_notes) } : null,\n  ops: o => (o.headline || o.issues) ? { headline: S(o.headline).slice(0, 200),\n    issues: O(o.issues).slice(0, 6).map(i => ({ area: oneOf(i.area, ['fulfilment', 'payment', 'search', 'platform', 'cleanup'], 'fulfilment'), issue: S(i.issue), severity: oneOf(i.severity, ['high', 'medium', 'low'], 'medium'), recommended_action: S(i.recommended_action) })),\n    demand_signals: AS(o.demand_signals) } : null,\n  chief: o => (o.executive_summary || o.actions) ? { executive_summary: S(o.executive_summary), wins: AS(o.wins), risks: AS(o.risks),\n    actions: O(o.actions).filter(a => a.action).slice(0, 5).map(a => ({ priority: prio(a.priority), action: S(a.action), owner: owner(a.owner), why: S(a.why), expected_impact: S(a.expected_impact) })) } : null\n};\n// 3) Grounding: every SKU / order number the agent cites must exist in the data it was given\nconst known = new Set(arr(pack.known_refs).map(x => String(x).toLowerCase()));\nconst STOP = /^(utf|iso|sha|md|covid|h[12]|q[1-4]|p[0-3]|v\\d|ipv|mp|x\\d)/i;\nconst refsIn = txt => {\n  const s = String(txt), out = new Set();\n  // SKU-like tokens: contain a digit and either a hyphen/underscore segment or a letters+digits code (MH99, 24-MB02, WS12-XS-Blue)\n  for (const m of s.matchAll(/\\b(?:[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[A-Z]{1,5}\\d{2,}[A-Za-z0-9]*)\\b/g)) {\n    const x = m[0];\n    if (!/\\d/.test(x) || /^\\d{4}-\\d{2}-\\d{2}/.test(x) || /^\\d+(?:[-_]\\d+)*$/.test(x) && x.length < 6 || STOP.test(x)) continue;\n    if (/^\\d+-[a-z]+$/.test(x)) continue;                                        // \"5-order\", \"7-day\", \"3-pack\"\n    if (/^\\d{6,}-\\d{6,}$/.test(x)) { x.split('-').forEach(y => out.add(y)); continue; } // order-number range \"000000101-000000110\"\n    out.add(x);\n  }\n  // order numbers: \"order 000000031\", \"order #1234\", \"#000000123\", or any bare 8–10 digit number\n  for (const m of s.matchAll(/(?:\\border\\s*#?\\s*|#)(\\d{3,12})\\b/gi)) out.add(m[1]);\n  for (const m of s.matchAll(/\\b\\d{8,10}\\b/g)) out.add(m[0]);\n  return [...out];\n};\nconst isKnown = x => { const l = x.toLowerCase(); return known.has(l) || [...known].some(k => k.startsWith(l + '-')); };  // a parent SKU may stand for its variants\nconst unknownRefs = txt => refsIn(txt).filter(x => !isKnown(x));\n\n\n// 4) Number check: every number the agent quotes (3 or more) must appear in the data it was given.\n//    Statements with invented numbers are removed (a wrong count is worse than no statement).\nconst CONST_OK = [7, 14, 21, 30, 48, 100];\nconst stripRefs = s => { let t = String(s); for (const r of refsIn(t)) t = t.split(r).join(' '); return t.replace(/\\b\\d{4}-\\d{2}-\\d{2}\\b/g, ' ').replace(/\\b\\d{2}-\\d{2}\\b/g, ' '); };\nconst numsIn = s => [...stripRefs(s).replace(/(\\d),(?=\\d{3}\\b)/g, '$1').matchAll(/\\d+(?:\\.\\d+)?/g)].map(m => Number(m[0]));\nconst srcObj = KEY === 'chief' ? { kpis: pack.kpis, health: pack.health, agents: prev.agents } : pack.slices[KEY];\nconst allowed = [...new Set([...JSON.stringify(srcObj).matchAll(/-?\\d+(?:\\.\\d+)?/g)].map(m => Math.abs(Number(m[0]))))].concat(CONST_OK);\nconst okNum = n => n <= 2 || allowed.some(a => Math.abs(a - n) <= Math.max(0.05, a * 0.005) || (n >= 100 && Math.round(a) === Math.round(n)));\nconst badNums = txt => numsIn(txt).filter(n => !okNum(n));\n// 5) Never tell anyone to ship an unpaid order (same rule as the fraud flow)\nconst unpaid = new Set(arr(pack.unpaid_ids).map(String));\nconst SHIP = /\\b(ship|shipping|shipment|dispatch|fulfil|fulfill|logistic|expedite|deliver)/i, SAFE = /\\b(do not|don't|never|not)\\s+(ship|dispatch|fulfil)|payment|cancel/i;\nconst shipsUnpaid = txt => { const s = String(txt); if (!SHIP.test(s) || SAFE.test(s)) return false;\n  return refsIn(s).some(r => unpaid.has(r)) || /\\b(pending|unpaid)\\b/i.test(s); };\nfunction police(res) {\n  const bad = [], dropped = [];\n  const check = (txt, label) => { const b = badNums(txt); if (b.length) { bad.push(...b); dropped.push(label + ': invented number ' + b.join(', ')); return false; }\n    if (shipsUnpaid(txt)) { dropped.push(label + ': would ship an unpaid order'); return false; } return true; };\n  const fb = pack.fallback[KEY] || {};\n  for (const [k, v] of Object.entries(res)) {\n    if (k.startsWith('_')) continue;\n    if (typeof v === 'string') { if (!check(v, k)) res[k] = typeof fb[k] === 'string' ? fb[k] : ''; }\n    else if (Array.isArray(v)) res[k] = v.filter((x, i) => check(typeof x === 'string' ? x : Object.entries(x).filter(([f]) => !['reorder_qty', 'sku', 'priority'].includes(f)).map(([, y]) => y).join(' | '), k + '[' + i + ']'));\n  }\n  if (KEY === 'chief' && !arr(res.actions).length && arr(fb.actions).length) { res.actions = fb.actions; dropped.push('actions: all AI actions removed, rules actions used'); }\n  return { bad_numbers: [...new Set(bad)], dropped };\n}\nconst raw = String(inp.output ?? inp.text ?? '');\nlet result = null, err = null;\nif (pack.data_ok === false) err = 'skipped: live store data unavailable';\nelse if (inp.error) err = 'LLM error: ' + String(inp.error.message || inp.error).slice(0, 140);\nelse if (!raw.trim()) err = 'LLM returned empty output';\nelse {\n  const x = extractJSON(raw);\n  if (!x) err = 'no valid JSON object in LLM output';\n  else if (x.repaired && !COMPLETE[KEY](x.o)) err = 'LLM output truncated (token limit) before required fields';\n  else { result = V[KEY](x.o); if (!result) err = 'LLM JSON did not match the ' + KEY + ' schema'; else if (x.repaired) result._repaired = true; }\n}\nif (result) {\n  const pol = police(result);\n  agents[KEY] = result; modes[KEY] = 'AI'; delete errors[KEY];\n  const all = JSON.stringify(result);\n  grounding[KEY] = { refs_checked: refsIn(all).length, ungrounded: unknownRefs(all), bad_numbers: pol.bad_numbers, dropped: pol.dropped };\n  if (KEY === 'chief') for (const a of result.actions) { const u = unknownRefs(a.action + ' ' + a.why + ' ' + a.expected_impact); if (u.length) a.unverified = u; }\n} else {\n  agents[KEY] = pack.fallback[KEY]; modes[KEY] = pack.data_ok === false ? 'skipped (no data)' : 'rules fallback'; errors[KEY] = err;\n  grounding[KEY] = { refs_checked: 0, ungrounded: [], bad_numbers: [], dropped: [] };\n}\nconst chief = agents.chief || {};\nconst actions = Array.isArray(chief.actions) ? chief.actions : [];\n// Jira only for: live data, scheduled/default report day (not ad-hoc ?date= runs), complete output, verifiable references\nconst jiraOK = pack.data_ok !== false && !String(pack.date_source || '').startsWith('webhook') && !chief._repaired;\nconst p1 = jiraOK ? actions.filter(a => a.priority === 'P1' && a.action && !a.unverified) : [];\nreturn [{ json: { agents, modes, errors, grounding, p1_actions: p1 } }];\n"
+      }
+    },
+    {
+      "id": "64aa888c-1e3c-40c6-aa93-8ab9dc6a0926",
+      "name": "📦 Agent 2 · Inventory Planner",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        5630,
+        390
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Today is ' + $('🧮 Build Metrics Pack').first().json.pack.date + '. Data:\\n' + JSON.stringify($('🧮 Build Metrics Pack').first().json.pack.slices.inventory) }}",
+        "options": {
+          "systemMessage": "You are the Inventory Planner agent. You receive out-of-stock SKUs, low-stock SKUs, restock candidates ranked by sales velocity, and bestsellers. Each candidate already has days_of_cover (qty / daily sales velocity). Prioritise SKUs with days_of_cover under 7 and real sales; ignore SKUs with zero sales (catalog noise). Use suggested_reorder_qty exactly as given (already computed for 21 days of cover); do not do arithmetic. Keep every reason under 20 words. Quantify weekly revenue at risk. Keep every string short (max 30 words). Respond with ONLY one raw JSON object - no markdown fences, no commentary, no <think> text. Only mention SKUs, order numbers and products that appear in the input; never guess a SKU. Field names mean exactly what they say (times_searched = how often shoppers searched; products_found = how many products matched). An empty list means there is nothing to report, not a data problem. Be specific: cite real numbers, SKUs, order ids from the data. Never invent data that is not in the input. If data is missing, say so. Schema: {\"headline\":string,\"restock\":[{\"sku\":string,\"name\":string,\"urgency\":\"critical\"|\"high\"|\"medium\",\"reorder_qty\":number,\"reason\":string}] (max 5),\"stockout_risk\":string,\"dead_stock_or_other_notes\":[string]} PERIODS: keys name their period explicitly (report_day, same_weekday_last_week, this_7_days, previous_7_days); never attribute a 7-day figure (bestsellers, trend, this_7_days) to the report day, and never call this_7_days figures 'last week'. MONEY RULE: every revenue, order and AOV figure is PAID orders only. Unpaid (pending payment) and cancelled orders are listed separately: they are never revenue, never a win and never growth. SAMPLE RULE: if a % change says 'withheld: small sample', do not describe a daily change at all. Quote numbers exactly as given; never compute new numbers."
+        }
+      }
+    },
+    {
+      "id": "eee59d2e-e099-445d-a54c-a2305988b926",
+      "name": "🧠 AI Chat Model #2",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        5630,
+        640
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 1500,
+          "temperature": 0.2,
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "874fa404-51c8-44ab-a140-d3b00fd13ddb",
+      "name": "🧮 Parse · Inventory Planner",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5960,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const KEY = 'inventory';\nconst PREV = '🧮 Parse · Sales Analyst';\nconst pack = $('🧮 Build Metrics Pack').first().json.pack;\nconst inp = $input.first().json;\nconst prev = PREV ? $(PREV).first().json : { agents: {}, modes: {}, errors: {}, grounding: {} };\nconst agents = { ...prev.agents }, modes = { ...prev.modes }, errors = { ...prev.errors }, grounding = { ...(prev.grounding || {}) };\n\n// 1) Extract the answer object. Handles <think>, fences, prose (incl. stray braces) and token-limit truncation.\nfunction extractJSON(raw) {\n  let t = String(raw ?? '');\n  const lo = t.toLowerCase(), ci = lo.lastIndexOf('</think>');\n  if (ci >= 0) t = t.slice(ci + 8);\n  else if (lo.includes('<think>')) return null;            // cut off while still reasoning: any JSON in there is a draft\n  t = t.replace(/```(?:json)?/gi, '');\n  for (let s = t.indexOf('{'); s >= 0; s = t.indexOf('{', s + 1)) {\n    const stack = []; let inStr = false, esc = false, closed = false, cut = null;\n    for (let i = s; i < t.length; i++) {\n      const c = t[i];\n      if (inStr) { if (esc) esc = false; else if (c === '\\\\') esc = true; else if (c === '\"') inStr = false; continue; }\n      if (c === '\"') inStr = true;\n      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');\n      else if (c === ',') cut = { at: i, closers: stack.slice().reverse().join('') };\n      else if (c === '}' || c === ']') {\n        stack.pop();\n        if (!stack.length) {\n          closed = true;\n          const body = t.slice(s, i + 1);\n          for (const b of [body, body.replace(/,\\s*([\\]}])/g, '$1').replace(/[“”]/g, '\"')]) {\n            try { const o = JSON.parse(b); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: false }; } catch (e) {}\n          }\n          break;\n        }\n      }\n    }\n    if (!closed && cut) {                                    // ran off the end: drop the partial element, close brackets\n      try { const o = JSON.parse(t.slice(s, cut.at) + cut.closers); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: true }; } catch (e) {}\n    }                                                        // else keep scanning (a stray '{' in prose must not hide the answer)\n  }\n  return null;\n}\n// A repaired (truncated) object is only trusted if the fields that matter survived\nconst COMPLETE = {\n  sales: o => o.headline && Array.isArray(o.insights) && o.insights.length,\n  inventory: o => o.headline && Array.isArray(o.restock),\n  ops: o => o.headline && Array.isArray(o.issues),\n  chief: o => o.executive_summary && Array.isArray(o.actions) && o.actions.length\n};\n// 2) Validate + coerce to the schema the page expects; null => rules fallback\nconst S = v => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);\nconst A = v => Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);\nconst AS = v => A(v).map(S).filter(Boolean).slice(0, 8);\nconst O = v => A(v).filter(x => x && typeof x === 'object' && !Array.isArray(x));\nconst oneOf = (v, list, d) => { const s = String(v ?? '').trim().toLowerCase(); return list.find(x => x.toLowerCase() === s) || d; };\nconst owner = v => { const s = String(v ?? '').toLowerCase();\n  return /merch|inventory|stock|buy/.test(s) ? 'Merchandising' : /market|seo|search|promo/.test(s) ? 'Marketing' : /eng|dev|tech|platform|index/.test(s) ? 'Engineering' : /support|cx|customer|service/.test(s) ? 'Support' : 'Operations'; };\nconst prio = v => { const m = String(v ?? '').match(/([0-3])/); return m ? 'P' + Math.max(1, Number(m[1])) : 'P2'; };   // P0 -> P1\nconst qty = v => Math.max(0, Math.round(parseFloat(String(v ?? '').replace(/[^0-9.\\-]/g, '')) || 0));\nconst withSales = new Set(arr(pack.restock).map(r => String(r.sku)));\nfunction arr(x) { return Array.isArray(x) ? x : []; }\nconst V = {\n  sales: o => (o.headline || o.insights) ? { headline: S(o.headline).slice(0, 200),\n    insights: O(o.insights).slice(0, 6).map(i => ({ title: S(i.title), detail: S(i.detail), impact: oneOf(i.impact, ['positive', 'negative', 'neutral'], 'neutral'), metric: S(i.metric) })),\n    anomalies: AS(o.anomalies), opportunities: AS(o.opportunities) } : null,\n  inventory: o => (o.headline || o.restock) ? { headline: S(o.headline).slice(0, 200),\n    restock: O(o.restock).slice(0, 5).map(r => {\n      let u = oneOf(r.urgency, ['critical', 'high', 'medium'], 'medium');\n      if (u !== 'medium' && !withSales.has(String(r.sku))) u = 'medium';      // no recent sales => never urgent\n      return { sku: S(r.sku), name: S(r.name), urgency: u, reorder_qty: qty(r.reorder_qty), reason: S(r.reason) }; }),\n    stockout_risk: S(o.stockout_risk), dead_stock_or_other_notes: AS(o.dead_stock_or_other_notes) } : null,\n  ops: o => (o.headline || o.issues) ? { headline: S(o.headline).slice(0, 200),\n    issues: O(o.issues).slice(0, 6).map(i => ({ area: oneOf(i.area, ['fulfilment', 'payment', 'search', 'platform', 'cleanup'], 'fulfilment'), issue: S(i.issue), severity: oneOf(i.severity, ['high', 'medium', 'low'], 'medium'), recommended_action: S(i.recommended_action) })),\n    demand_signals: AS(o.demand_signals) } : null,\n  chief: o => (o.executive_summary || o.actions) ? { executive_summary: S(o.executive_summary), wins: AS(o.wins), risks: AS(o.risks),\n    actions: O(o.actions).filter(a => a.action).slice(0, 5).map(a => ({ priority: prio(a.priority), action: S(a.action), owner: owner(a.owner), why: S(a.why), expected_impact: S(a.expected_impact) })) } : null\n};\n// 3) Grounding: every SKU / order number the agent cites must exist in the data it was given\nconst known = new Set(arr(pack.known_refs).map(x => String(x).toLowerCase()));\nconst STOP = /^(utf|iso|sha|md|covid|h[12]|q[1-4]|p[0-3]|v\\d|ipv|mp|x\\d)/i;\nconst refsIn = txt => {\n  const s = String(txt), out = new Set();\n  // SKU-like tokens: contain a digit and either a hyphen/underscore segment or a letters+digits code (MH99, 24-MB02, WS12-XS-Blue)\n  for (const m of s.matchAll(/\\b(?:[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[A-Z]{1,5}\\d{2,}[A-Za-z0-9]*)\\b/g)) {\n    const x = m[0];\n    if (!/\\d/.test(x) || /^\\d{4}-\\d{2}-\\d{2}/.test(x) || /^\\d+(?:[-_]\\d+)*$/.test(x) && x.length < 6 || STOP.test(x)) continue;\n    if (/^\\d+-[a-z]+$/.test(x)) continue;                                        // \"5-order\", \"7-day\", \"3-pack\"\n    if (/^\\d{6,}-\\d{6,}$/.test(x)) { x.split('-').forEach(y => out.add(y)); continue; } // order-number range \"000000101-000000110\"\n    out.add(x);\n  }\n  // order numbers: \"order 000000031\", \"order #1234\", \"#000000123\", or any bare 8–10 digit number\n  for (const m of s.matchAll(/(?:\\border\\s*#?\\s*|#)(\\d{3,12})\\b/gi)) out.add(m[1]);\n  for (const m of s.matchAll(/\\b\\d{8,10}\\b/g)) out.add(m[0]);\n  return [...out];\n};\nconst isKnown = x => { const l = x.toLowerCase(); return known.has(l) || [...known].some(k => k.startsWith(l + '-')); };  // a parent SKU may stand for its variants\nconst unknownRefs = txt => refsIn(txt).filter(x => !isKnown(x));\n\n\n// 4) Number check: every number the agent quotes (3 or more) must appear in the data it was given.\n//    Statements with invented numbers are removed (a wrong count is worse than no statement).\nconst CONST_OK = [7, 14, 21, 30, 48, 100];\nconst stripRefs = s => { let t = String(s); for (const r of refsIn(t)) t = t.split(r).join(' '); return t.replace(/\\b\\d{4}-\\d{2}-\\d{2}\\b/g, ' ').replace(/\\b\\d{2}-\\d{2}\\b/g, ' '); };\nconst numsIn = s => [...stripRefs(s).replace(/(\\d),(?=\\d{3}\\b)/g, '$1').matchAll(/\\d+(?:\\.\\d+)?/g)].map(m => Number(m[0]));\nconst srcObj = KEY === 'chief' ? { kpis: pack.kpis, health: pack.health, agents: prev.agents } : pack.slices[KEY];\nconst allowed = [...new Set([...JSON.stringify(srcObj).matchAll(/-?\\d+(?:\\.\\d+)?/g)].map(m => Math.abs(Number(m[0]))))].concat(CONST_OK);\nconst okNum = n => n <= 2 || allowed.some(a => Math.abs(a - n) <= Math.max(0.05, a * 0.005) || (n >= 100 && Math.round(a) === Math.round(n)));\nconst badNums = txt => numsIn(txt).filter(n => !okNum(n));\n// 5) Never tell anyone to ship an unpaid order (same rule as the fraud flow)\nconst unpaid = new Set(arr(pack.unpaid_ids).map(String));\nconst SHIP = /\\b(ship|shipping|shipment|dispatch|fulfil|fulfill|logistic|expedite|deliver)/i, SAFE = /\\b(do not|don't|never|not)\\s+(ship|dispatch|fulfil)|payment|cancel/i;\nconst shipsUnpaid = txt => { const s = String(txt); if (!SHIP.test(s) || SAFE.test(s)) return false;\n  return refsIn(s).some(r => unpaid.has(r)) || /\\b(pending|unpaid)\\b/i.test(s); };\nfunction police(res) {\n  const bad = [], dropped = [];\n  const check = (txt, label) => { const b = badNums(txt); if (b.length) { bad.push(...b); dropped.push(label + ': invented number ' + b.join(', ')); return false; }\n    if (shipsUnpaid(txt)) { dropped.push(label + ': would ship an unpaid order'); return false; } return true; };\n  const fb = pack.fallback[KEY] || {};\n  for (const [k, v] of Object.entries(res)) {\n    if (k.startsWith('_')) continue;\n    if (typeof v === 'string') { if (!check(v, k)) res[k] = typeof fb[k] === 'string' ? fb[k] : ''; }\n    else if (Array.isArray(v)) res[k] = v.filter((x, i) => check(typeof x === 'string' ? x : Object.entries(x).filter(([f]) => !['reorder_qty', 'sku', 'priority'].includes(f)).map(([, y]) => y).join(' | '), k + '[' + i + ']'));\n  }\n  if (KEY === 'chief' && !arr(res.actions).length && arr(fb.actions).length) { res.actions = fb.actions; dropped.push('actions: all AI actions removed, rules actions used'); }\n  return { bad_numbers: [...new Set(bad)], dropped };\n}\nconst raw = String(inp.output ?? inp.text ?? '');\nlet result = null, err = null;\nif (pack.data_ok === false) err = 'skipped: live store data unavailable';\nelse if (inp.error) err = 'LLM error: ' + String(inp.error.message || inp.error).slice(0, 140);\nelse if (!raw.trim()) err = 'LLM returned empty output';\nelse {\n  const x = extractJSON(raw);\n  if (!x) err = 'no valid JSON object in LLM output';\n  else if (x.repaired && !COMPLETE[KEY](x.o)) err = 'LLM output truncated (token limit) before required fields';\n  else { result = V[KEY](x.o); if (!result) err = 'LLM JSON did not match the ' + KEY + ' schema'; else if (x.repaired) result._repaired = true; }\n}\nif (result) {\n  const pol = police(result);\n  agents[KEY] = result; modes[KEY] = 'AI'; delete errors[KEY];\n  const all = JSON.stringify(result);\n  grounding[KEY] = { refs_checked: refsIn(all).length, ungrounded: unknownRefs(all), bad_numbers: pol.bad_numbers, dropped: pol.dropped };\n  if (KEY === 'chief') for (const a of result.actions) { const u = unknownRefs(a.action + ' ' + a.why + ' ' + a.expected_impact); if (u.length) a.unverified = u; }\n} else {\n  agents[KEY] = pack.fallback[KEY]; modes[KEY] = pack.data_ok === false ? 'skipped (no data)' : 'rules fallback'; errors[KEY] = err;\n  grounding[KEY] = { refs_checked: 0, ungrounded: [], bad_numbers: [], dropped: [] };\n}\nconst chief = agents.chief || {};\nconst actions = Array.isArray(chief.actions) ? chief.actions : [];\n// Jira only for: live data, scheduled/default report day (not ad-hoc ?date= runs), complete output, verifiable references\nconst jiraOK = pack.data_ok !== false && !String(pack.date_source || '').startsWith('webhook') && !chief._repaired;\nconst p1 = jiraOK ? actions.filter(a => a.priority === 'P1' && a.action && !a.unverified) : [];\nreturn [{ json: { agents, modes, errors, grounding, p1_actions: p1 } }];\n"
+      }
+    },
+    {
+      "id": "9ff8fec7-9f3d-4e09-af21-6c47e0bb7bd3",
+      "name": "🛎️ Agent 3 · Ops & CX Sentinel",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        6330,
+        390
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Today is ' + $('🧮 Build Metrics Pack').first().json.pack.date + '. Data:\\n' + JSON.stringify($('🧮 Build Metrics Pack').first().json.pack.slices.ops) }}",
+        "options": {
+          "systemMessage": "You are the Operations & Customer-Experience Sentinel agent. You receive PAID orders past the 48-hour shipping SLA (ship these), UNPAID orders older than 48h (payment not received: recommend chasing payment or cancelling, and NEVER recommend shipping, dispatching or expediting them), a count of STALE open orders (older than 30 days: a cleanup task), zero-result storefront searches (lost demand) and indexer health. If indexer_status_available or search_terms_available is false, say that data was unavailable; do not report it as healthy. There is no review data: do not comment on reviews. Flag fulfilment risks, conversion leaks, demand signals hidden in search terms, and platform health problems. Keep every string short (max 30 words). Respond with ONLY one raw JSON object - no markdown fences, no commentary, no <think> text. Only mention SKUs, order numbers and products that appear in the input; never guess a SKU. Field names mean exactly what they say (times_searched = how often shoppers searched; products_found = how many products matched). An empty list means there is nothing to report, not a data problem. Be specific: cite real numbers, SKUs, order ids from the data. Never invent data that is not in the input. If data is missing, say so. Schema: {\"headline\":string,\"issues\":[{\"area\":\"fulfilment\"|\"payment\"|\"search\"|\"platform\"|\"cleanup\",\"issue\":string,\"severity\":\"high\"|\"medium\"|\"low\",\"recommended_action\":string}] (max 6),\"demand_signals\":[string]} PERIODS: keys name their period explicitly (report_day, same_weekday_last_week, this_7_days, previous_7_days); never attribute a 7-day figure (bestsellers, trend, this_7_days) to the report day, and never call this_7_days figures 'last week'. MONEY RULE: every revenue, order and AOV figure is PAID orders only. Unpaid (pending payment) and cancelled orders are listed separately: they are never revenue, never a win and never growth. SAMPLE RULE: if a % change says 'withheld: small sample', do not describe a daily change at all. Quote numbers exactly as given; never compute new numbers."
+        }
+      }
+    },
+    {
+      "id": "7ae11c1c-6887-4e59-b55b-760c025fe055",
+      "name": "🧠 AI Chat Model #3",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        6330,
+        640
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 1500,
+          "temperature": 0.2,
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "72342cbf-196d-4422-a049-953fb31617a6",
+      "name": "🧮 Parse · Ops & CX Sentinel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6660,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const KEY = 'ops';\nconst PREV = '🧮 Parse · Inventory Planner';\nconst pack = $('🧮 Build Metrics Pack').first().json.pack;\nconst inp = $input.first().json;\nconst prev = PREV ? $(PREV).first().json : { agents: {}, modes: {}, errors: {}, grounding: {} };\nconst agents = { ...prev.agents }, modes = { ...prev.modes }, errors = { ...prev.errors }, grounding = { ...(prev.grounding || {}) };\n\n// 1) Extract the answer object. Handles <think>, fences, prose (incl. stray braces) and token-limit truncation.\nfunction extractJSON(raw) {\n  let t = String(raw ?? '');\n  const lo = t.toLowerCase(), ci = lo.lastIndexOf('</think>');\n  if (ci >= 0) t = t.slice(ci + 8);\n  else if (lo.includes('<think>')) return null;            // cut off while still reasoning: any JSON in there is a draft\n  t = t.replace(/```(?:json)?/gi, '');\n  for (let s = t.indexOf('{'); s >= 0; s = t.indexOf('{', s + 1)) {\n    const stack = []; let inStr = false, esc = false, closed = false, cut = null;\n    for (let i = s; i < t.length; i++) {\n      const c = t[i];\n      if (inStr) { if (esc) esc = false; else if (c === '\\\\') esc = true; else if (c === '\"') inStr = false; continue; }\n      if (c === '\"') inStr = true;\n      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');\n      else if (c === ',') cut = { at: i, closers: stack.slice().reverse().join('') };\n      else if (c === '}' || c === ']') {\n        stack.pop();\n        if (!stack.length) {\n          closed = true;\n          const body = t.slice(s, i + 1);\n          for (const b of [body, body.replace(/,\\s*([\\]}])/g, '$1').replace(/[“”]/g, '\"')]) {\n            try { const o = JSON.parse(b); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: false }; } catch (e) {}\n          }\n          break;\n        }\n      }\n    }\n    if (!closed && cut) {                                    // ran off the end: drop the partial element, close brackets\n      try { const o = JSON.parse(t.slice(s, cut.at) + cut.closers); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: true }; } catch (e) {}\n    }                                                        // else keep scanning (a stray '{' in prose must not hide the answer)\n  }\n  return null;\n}\n// A repaired (truncated) object is only trusted if the fields that matter survived\nconst COMPLETE = {\n  sales: o => o.headline && Array.isArray(o.insights) && o.insights.length,\n  inventory: o => o.headline && Array.isArray(o.restock),\n  ops: o => o.headline && Array.isArray(o.issues),\n  chief: o => o.executive_summary && Array.isArray(o.actions) && o.actions.length\n};\n// 2) Validate + coerce to the schema the page expects; null => rules fallback\nconst S = v => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);\nconst A = v => Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);\nconst AS = v => A(v).map(S).filter(Boolean).slice(0, 8);\nconst O = v => A(v).filter(x => x && typeof x === 'object' && !Array.isArray(x));\nconst oneOf = (v, list, d) => { const s = String(v ?? '').trim().toLowerCase(); return list.find(x => x.toLowerCase() === s) || d; };\nconst owner = v => { const s = String(v ?? '').toLowerCase();\n  return /merch|inventory|stock|buy/.test(s) ? 'Merchandising' : /market|seo|search|promo/.test(s) ? 'Marketing' : /eng|dev|tech|platform|index/.test(s) ? 'Engineering' : /support|cx|customer|service/.test(s) ? 'Support' : 'Operations'; };\nconst prio = v => { const m = String(v ?? '').match(/([0-3])/); return m ? 'P' + Math.max(1, Number(m[1])) : 'P2'; };   // P0 -> P1\nconst qty = v => Math.max(0, Math.round(parseFloat(String(v ?? '').replace(/[^0-9.\\-]/g, '')) || 0));\nconst withSales = new Set(arr(pack.restock).map(r => String(r.sku)));\nfunction arr(x) { return Array.isArray(x) ? x : []; }\nconst V = {\n  sales: o => (o.headline || o.insights) ? { headline: S(o.headline).slice(0, 200),\n    insights: O(o.insights).slice(0, 6).map(i => ({ title: S(i.title), detail: S(i.detail), impact: oneOf(i.impact, ['positive', 'negative', 'neutral'], 'neutral'), metric: S(i.metric) })),\n    anomalies: AS(o.anomalies), opportunities: AS(o.opportunities) } : null,\n  inventory: o => (o.headline || o.restock) ? { headline: S(o.headline).slice(0, 200),\n    restock: O(o.restock).slice(0, 5).map(r => {\n      let u = oneOf(r.urgency, ['critical', 'high', 'medium'], 'medium');\n      if (u !== 'medium' && !withSales.has(String(r.sku))) u = 'medium';      // no recent sales => never urgent\n      return { sku: S(r.sku), name: S(r.name), urgency: u, reorder_qty: qty(r.reorder_qty), reason: S(r.reason) }; }),\n    stockout_risk: S(o.stockout_risk), dead_stock_or_other_notes: AS(o.dead_stock_or_other_notes) } : null,\n  ops: o => (o.headline || o.issues) ? { headline: S(o.headline).slice(0, 200),\n    issues: O(o.issues).slice(0, 6).map(i => ({ area: oneOf(i.area, ['fulfilment', 'payment', 'search', 'platform', 'cleanup'], 'fulfilment'), issue: S(i.issue), severity: oneOf(i.severity, ['high', 'medium', 'low'], 'medium'), recommended_action: S(i.recommended_action) })),\n    demand_signals: AS(o.demand_signals) } : null,\n  chief: o => (o.executive_summary || o.actions) ? { executive_summary: S(o.executive_summary), wins: AS(o.wins), risks: AS(o.risks),\n    actions: O(o.actions).filter(a => a.action).slice(0, 5).map(a => ({ priority: prio(a.priority), action: S(a.action), owner: owner(a.owner), why: S(a.why), expected_impact: S(a.expected_impact) })) } : null\n};\n// 3) Grounding: every SKU / order number the agent cites must exist in the data it was given\nconst known = new Set(arr(pack.known_refs).map(x => String(x).toLowerCase()));\nconst STOP = /^(utf|iso|sha|md|covid|h[12]|q[1-4]|p[0-3]|v\\d|ipv|mp|x\\d)/i;\nconst refsIn = txt => {\n  const s = String(txt), out = new Set();\n  // SKU-like tokens: contain a digit and either a hyphen/underscore segment or a letters+digits code (MH99, 24-MB02, WS12-XS-Blue)\n  for (const m of s.matchAll(/\\b(?:[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[A-Z]{1,5}\\d{2,}[A-Za-z0-9]*)\\b/g)) {\n    const x = m[0];\n    if (!/\\d/.test(x) || /^\\d{4}-\\d{2}-\\d{2}/.test(x) || /^\\d+(?:[-_]\\d+)*$/.test(x) && x.length < 6 || STOP.test(x)) continue;\n    if (/^\\d+-[a-z]+$/.test(x)) continue;                                        // \"5-order\", \"7-day\", \"3-pack\"\n    if (/^\\d{6,}-\\d{6,}$/.test(x)) { x.split('-').forEach(y => out.add(y)); continue; } // order-number range \"000000101-000000110\"\n    out.add(x);\n  }\n  // order numbers: \"order 000000031\", \"order #1234\", \"#000000123\", or any bare 8–10 digit number\n  for (const m of s.matchAll(/(?:\\border\\s*#?\\s*|#)(\\d{3,12})\\b/gi)) out.add(m[1]);\n  for (const m of s.matchAll(/\\b\\d{8,10}\\b/g)) out.add(m[0]);\n  return [...out];\n};\nconst isKnown = x => { const l = x.toLowerCase(); return known.has(l) || [...known].some(k => k.startsWith(l + '-')); };  // a parent SKU may stand for its variants\nconst unknownRefs = txt => refsIn(txt).filter(x => !isKnown(x));\n\n\n// 4) Number check: every number the agent quotes (3 or more) must appear in the data it was given.\n//    Statements with invented numbers are removed (a wrong count is worse than no statement).\nconst CONST_OK = [7, 14, 21, 30, 48, 100];\nconst stripRefs = s => { let t = String(s); for (const r of refsIn(t)) t = t.split(r).join(' '); return t.replace(/\\b\\d{4}-\\d{2}-\\d{2}\\b/g, ' ').replace(/\\b\\d{2}-\\d{2}\\b/g, ' '); };\nconst numsIn = s => [...stripRefs(s).replace(/(\\d),(?=\\d{3}\\b)/g, '$1').matchAll(/\\d+(?:\\.\\d+)?/g)].map(m => Number(m[0]));\nconst srcObj = KEY === 'chief' ? { kpis: pack.kpis, health: pack.health, agents: prev.agents } : pack.slices[KEY];\nconst allowed = [...new Set([...JSON.stringify(srcObj).matchAll(/-?\\d+(?:\\.\\d+)?/g)].map(m => Math.abs(Number(m[0]))))].concat(CONST_OK);\nconst okNum = n => n <= 2 || allowed.some(a => Math.abs(a - n) <= Math.max(0.05, a * 0.005) || (n >= 100 && Math.round(a) === Math.round(n)));\nconst badNums = txt => numsIn(txt).filter(n => !okNum(n));\n// 5) Never tell anyone to ship an unpaid order (same rule as the fraud flow)\nconst unpaid = new Set(arr(pack.unpaid_ids).map(String));\nconst SHIP = /\\b(ship|shipping|shipment|dispatch|fulfil|fulfill|logistic|expedite|deliver)/i, SAFE = /\\b(do not|don't|never|not)\\s+(ship|dispatch|fulfil)|payment|cancel/i;\nconst shipsUnpaid = txt => { const s = String(txt); if (!SHIP.test(s) || SAFE.test(s)) return false;\n  return refsIn(s).some(r => unpaid.has(r)) || /\\b(pending|unpaid)\\b/i.test(s); };\nfunction police(res) {\n  const bad = [], dropped = [];\n  const check = (txt, label) => { const b = badNums(txt); if (b.length) { bad.push(...b); dropped.push(label + ': invented number ' + b.join(', ')); return false; }\n    if (shipsUnpaid(txt)) { dropped.push(label + ': would ship an unpaid order'); return false; } return true; };\n  const fb = pack.fallback[KEY] || {};\n  for (const [k, v] of Object.entries(res)) {\n    if (k.startsWith('_')) continue;\n    if (typeof v === 'string') { if (!check(v, k)) res[k] = typeof fb[k] === 'string' ? fb[k] : ''; }\n    else if (Array.isArray(v)) res[k] = v.filter((x, i) => check(typeof x === 'string' ? x : Object.entries(x).filter(([f]) => !['reorder_qty', 'sku', 'priority'].includes(f)).map(([, y]) => y).join(' | '), k + '[' + i + ']'));\n  }\n  if (KEY === 'chief' && !arr(res.actions).length && arr(fb.actions).length) { res.actions = fb.actions; dropped.push('actions: all AI actions removed, rules actions used'); }\n  return { bad_numbers: [...new Set(bad)], dropped };\n}\nconst raw = String(inp.output ?? inp.text ?? '');\nlet result = null, err = null;\nif (pack.data_ok === false) err = 'skipped: live store data unavailable';\nelse if (inp.error) err = 'LLM error: ' + String(inp.error.message || inp.error).slice(0, 140);\nelse if (!raw.trim()) err = 'LLM returned empty output';\nelse {\n  const x = extractJSON(raw);\n  if (!x) err = 'no valid JSON object in LLM output';\n  else if (x.repaired && !COMPLETE[KEY](x.o)) err = 'LLM output truncated (token limit) before required fields';\n  else { result = V[KEY](x.o); if (!result) err = 'LLM JSON did not match the ' + KEY + ' schema'; else if (x.repaired) result._repaired = true; }\n}\nif (result) {\n  const pol = police(result);\n  agents[KEY] = result; modes[KEY] = 'AI'; delete errors[KEY];\n  const all = JSON.stringify(result);\n  grounding[KEY] = { refs_checked: refsIn(all).length, ungrounded: unknownRefs(all), bad_numbers: pol.bad_numbers, dropped: pol.dropped };\n  if (KEY === 'chief') for (const a of result.actions) { const u = unknownRefs(a.action + ' ' + a.why + ' ' + a.expected_impact); if (u.length) a.unverified = u; }\n} else {\n  agents[KEY] = pack.fallback[KEY]; modes[KEY] = pack.data_ok === false ? 'skipped (no data)' : 'rules fallback'; errors[KEY] = err;\n  grounding[KEY] = { refs_checked: 0, ungrounded: [], bad_numbers: [], dropped: [] };\n}\nconst chief = agents.chief || {};\nconst actions = Array.isArray(chief.actions) ? chief.actions : [];\n// Jira only for: live data, scheduled/default report day (not ad-hoc ?date= runs), complete output, verifiable references\nconst jiraOK = pack.data_ok !== false && !String(pack.date_source || '').startsWith('webhook') && !chief._repaired;\nconst p1 = jiraOK ? actions.filter(a => a.priority === 'P1' && a.action && !a.unverified) : [];\nreturn [{ json: { agents, modes, errors, grounding, p1_actions: p1 } }];\n"
+      }
+    },
+    {
+      "id": "25de9081-02c9-4212-9097-c7deac55c7d9",
+      "name": "🧭 Agent 4 · Chief of Staff",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        7030,
+        390
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ kpis: $('🧮 Build Metrics Pack').first().json.pack.kpis, health: $('🧮 Build Metrics Pack').first().json.pack.health, sales_agent: $json.agents.sales, inventory_agent: $json.agents.inventory, ops_agent: $json.agents.ops }) }}",
+        "options": {
+          "systemMessage": "You are the Chief of Staff agent. You receive KPI numbers plus the reports of three specialist agents (sales, inventory, ops). Synthesise them for the store owner: resolve conflicts, de-duplicate, and rank. The health score is already computed by rules (do NOT change it); explain it in the summary. Give at most 5 prioritised actions, no duplicates, each with an owner team and expected impact. P1 = do today, P2 = this week, P3 = backlog. Keep every string short (max 30 words). Respond with ONLY one raw JSON object - no markdown fences, no commentary, no <think> text. Only mention SKUs, order numbers and products that appear in the input; never guess a SKU. Field names mean exactly what they say (times_searched = how often shoppers searched; products_found = how many products matched). An empty list means there is nothing to report, not a data problem. Be specific: cite real numbers, SKUs, order ids from the data. Never invent data that is not in the input. If data is missing, say so. Schema: {\"executive_summary\":string(<=3 sentences),\"wins\":[string] (only genuinely good news, may be empty),\"risks\":[string],\"actions\":[{\"priority\":\"P1\"|\"P2\"|\"P3\",\"action\":string,\"owner\":\"Merchandising\"|\"Operations\"|\"Marketing\"|\"Engineering\"|\"Support\",\"why\":string,\"expected_impact\":string}]} PERIODS: keys name their period explicitly (report_day, same_weekday_last_week, this_7_days, previous_7_days); never attribute a 7-day figure (bestsellers, trend, this_7_days) to the report day, and never call this_7_days figures 'last week'. MONEY RULE: every revenue, order and AOV figure is PAID orders only. Unpaid (pending payment) and cancelled orders are listed separately: they are never revenue, never a win and never growth. SAMPLE RULE: if a % change says 'withheld: small sample', do not describe a daily change at all. Quote numbers exactly as given; never compute new numbers. A null KPI means the data source failed: never list it as a win or as healthy. Use counts exactly as given in kpis (e.g. paid_orders_past_sla). Never create an action to ship, dispatch or expedite unpaid orders; unpaid orders need payment follow-up or cancellation. Bestseller units are paid units only."
+        }
+      }
+    },
+    {
+      "id": "eee8aad6-1320-4258-8aa6-665066138144",
+      "name": "🧠 AI Chat Model #4",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        7030,
+        640
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 1500,
+          "temperature": 0.2,
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "id": "62d6ebf5-83e7-4745-ac50-ce5734865493",
+      "name": "🧮 Parse · Chief of Staff",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7360,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const KEY = 'chief';\nconst PREV = '🧮 Parse · Ops & CX Sentinel';\nconst pack = $('🧮 Build Metrics Pack').first().json.pack;\nconst inp = $input.first().json;\nconst prev = PREV ? $(PREV).first().json : { agents: {}, modes: {}, errors: {}, grounding: {} };\nconst agents = { ...prev.agents }, modes = { ...prev.modes }, errors = { ...prev.errors }, grounding = { ...(prev.grounding || {}) };\n\n// 1) Extract the answer object. Handles <think>, fences, prose (incl. stray braces) and token-limit truncation.\nfunction extractJSON(raw) {\n  let t = String(raw ?? '');\n  const lo = t.toLowerCase(), ci = lo.lastIndexOf('</think>');\n  if (ci >= 0) t = t.slice(ci + 8);\n  else if (lo.includes('<think>')) return null;            // cut off while still reasoning: any JSON in there is a draft\n  t = t.replace(/```(?:json)?/gi, '');\n  for (let s = t.indexOf('{'); s >= 0; s = t.indexOf('{', s + 1)) {\n    const stack = []; let inStr = false, esc = false, closed = false, cut = null;\n    for (let i = s; i < t.length; i++) {\n      const c = t[i];\n      if (inStr) { if (esc) esc = false; else if (c === '\\\\') esc = true; else if (c === '\"') inStr = false; continue; }\n      if (c === '\"') inStr = true;\n      else if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');\n      else if (c === ',') cut = { at: i, closers: stack.slice().reverse().join('') };\n      else if (c === '}' || c === ']') {\n        stack.pop();\n        if (!stack.length) {\n          closed = true;\n          const body = t.slice(s, i + 1);\n          for (const b of [body, body.replace(/,\\s*([\\]}])/g, '$1').replace(/[“”]/g, '\"')]) {\n            try { const o = JSON.parse(b); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: false }; } catch (e) {}\n          }\n          break;\n        }\n      }\n    }\n    if (!closed && cut) {                                    // ran off the end: drop the partial element, close brackets\n      try { const o = JSON.parse(t.slice(s, cut.at) + cut.closers); if (o && typeof o === 'object' && !Array.isArray(o)) return { o, repaired: true }; } catch (e) {}\n    }                                                        // else keep scanning (a stray '{' in prose must not hide the answer)\n  }\n  return null;\n}\n// A repaired (truncated) object is only trusted if the fields that matter survived\nconst COMPLETE = {\n  sales: o => o.headline && Array.isArray(o.insights) && o.insights.length,\n  inventory: o => o.headline && Array.isArray(o.restock),\n  ops: o => o.headline && Array.isArray(o.issues),\n  chief: o => o.executive_summary && Array.isArray(o.actions) && o.actions.length\n};\n// 2) Validate + coerce to the schema the page expects; null => rules fallback\nconst S = v => (v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 600);\nconst A = v => Array.isArray(v) ? v : (v == null || v === '' ? [] : [v]);\nconst AS = v => A(v).map(S).filter(Boolean).slice(0, 8);\nconst O = v => A(v).filter(x => x && typeof x === 'object' && !Array.isArray(x));\nconst oneOf = (v, list, d) => { const s = String(v ?? '').trim().toLowerCase(); return list.find(x => x.toLowerCase() === s) || d; };\nconst owner = v => { const s = String(v ?? '').toLowerCase();\n  return /merch|inventory|stock|buy/.test(s) ? 'Merchandising' : /market|seo|search|promo/.test(s) ? 'Marketing' : /eng|dev|tech|platform|index/.test(s) ? 'Engineering' : /support|cx|customer|service/.test(s) ? 'Support' : 'Operations'; };\nconst prio = v => { const m = String(v ?? '').match(/([0-3])/); return m ? 'P' + Math.max(1, Number(m[1])) : 'P2'; };   // P0 -> P1\nconst qty = v => Math.max(0, Math.round(parseFloat(String(v ?? '').replace(/[^0-9.\\-]/g, '')) || 0));\nconst withSales = new Set(arr(pack.restock).map(r => String(r.sku)));\nfunction arr(x) { return Array.isArray(x) ? x : []; }\nconst V = {\n  sales: o => (o.headline || o.insights) ? { headline: S(o.headline).slice(0, 200),\n    insights: O(o.insights).slice(0, 6).map(i => ({ title: S(i.title), detail: S(i.detail), impact: oneOf(i.impact, ['positive', 'negative', 'neutral'], 'neutral'), metric: S(i.metric) })),\n    anomalies: AS(o.anomalies), opportunities: AS(o.opportunities) } : null,\n  inventory: o => (o.headline || o.restock) ? { headline: S(o.headline).slice(0, 200),\n    restock: O(o.restock).slice(0, 5).map(r => {\n      let u = oneOf(r.urgency, ['critical', 'high', 'medium'], 'medium');\n      if (u !== 'medium' && !withSales.has(String(r.sku))) u = 'medium';      // no recent sales => never urgent\n      return { sku: S(r.sku), name: S(r.name), urgency: u, reorder_qty: qty(r.reorder_qty), reason: S(r.reason) }; }),\n    stockout_risk: S(o.stockout_risk), dead_stock_or_other_notes: AS(o.dead_stock_or_other_notes) } : null,\n  ops: o => (o.headline || o.issues) ? { headline: S(o.headline).slice(0, 200),\n    issues: O(o.issues).slice(0, 6).map(i => ({ area: oneOf(i.area, ['fulfilment', 'payment', 'search', 'platform', 'cleanup'], 'fulfilment'), issue: S(i.issue), severity: oneOf(i.severity, ['high', 'medium', 'low'], 'medium'), recommended_action: S(i.recommended_action) })),\n    demand_signals: AS(o.demand_signals) } : null,\n  chief: o => (o.executive_summary || o.actions) ? { executive_summary: S(o.executive_summary), wins: AS(o.wins), risks: AS(o.risks),\n    actions: O(o.actions).filter(a => a.action).slice(0, 5).map(a => ({ priority: prio(a.priority), action: S(a.action), owner: owner(a.owner), why: S(a.why), expected_impact: S(a.expected_impact) })) } : null\n};\n// 3) Grounding: every SKU / order number the agent cites must exist in the data it was given\nconst known = new Set(arr(pack.known_refs).map(x => String(x).toLowerCase()));\nconst STOP = /^(utf|iso|sha|md|covid|h[12]|q[1-4]|p[0-3]|v\\d|ipv|mp|x\\d)/i;\nconst refsIn = txt => {\n  const s = String(txt), out = new Set();\n  // SKU-like tokens: contain a digit and either a hyphen/underscore segment or a letters+digits code (MH99, 24-MB02, WS12-XS-Blue)\n  for (const m of s.matchAll(/\\b(?:[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)+|[A-Z]{1,5}\\d{2,}[A-Za-z0-9]*)\\b/g)) {\n    const x = m[0];\n    if (!/\\d/.test(x) || /^\\d{4}-\\d{2}-\\d{2}/.test(x) || /^\\d+(?:[-_]\\d+)*$/.test(x) && x.length < 6 || STOP.test(x)) continue;\n    if (/^\\d+-[a-z]+$/.test(x)) continue;                                        // \"5-order\", \"7-day\", \"3-pack\"\n    if (/^\\d{6,}-\\d{6,}$/.test(x)) { x.split('-').forEach(y => out.add(y)); continue; } // order-number range \"000000101-000000110\"\n    out.add(x);\n  }\n  // order numbers: \"order 000000031\", \"order #1234\", \"#000000123\", or any bare 8–10 digit number\n  for (const m of s.matchAll(/(?:\\border\\s*#?\\s*|#)(\\d{3,12})\\b/gi)) out.add(m[1]);\n  for (const m of s.matchAll(/\\b\\d{8,10}\\b/g)) out.add(m[0]);\n  return [...out];\n};\nconst isKnown = x => { const l = x.toLowerCase(); return known.has(l) || [...known].some(k => k.startsWith(l + '-')); };  // a parent SKU may stand for its variants\nconst unknownRefs = txt => refsIn(txt).filter(x => !isKnown(x));\n\n\n// 4) Number check: every number the agent quotes (3 or more) must appear in the data it was given.\n//    Statements with invented numbers are removed (a wrong count is worse than no statement).\nconst CONST_OK = [7, 14, 21, 30, 48, 100];\nconst stripRefs = s => { let t = String(s); for (const r of refsIn(t)) t = t.split(r).join(' '); return t.replace(/\\b\\d{4}-\\d{2}-\\d{2}\\b/g, ' ').replace(/\\b\\d{2}-\\d{2}\\b/g, ' '); };\nconst numsIn = s => [...stripRefs(s).replace(/(\\d),(?=\\d{3}\\b)/g, '$1').matchAll(/\\d+(?:\\.\\d+)?/g)].map(m => Number(m[0]));\nconst srcObj = KEY === 'chief' ? { kpis: pack.kpis, health: pack.health, agents: prev.agents } : pack.slices[KEY];\nconst allowed = [...new Set([...JSON.stringify(srcObj).matchAll(/-?\\d+(?:\\.\\d+)?/g)].map(m => Math.abs(Number(m[0]))))].concat(CONST_OK);\nconst okNum = n => n <= 2 || allowed.some(a => Math.abs(a - n) <= Math.max(0.05, a * 0.005) || (n >= 100 && Math.round(a) === Math.round(n)));\nconst badNums = txt => numsIn(txt).filter(n => !okNum(n));\n// 5) Never tell anyone to ship an unpaid order (same rule as the fraud flow)\nconst unpaid = new Set(arr(pack.unpaid_ids).map(String));\nconst SHIP = /\\b(ship|shipping|shipment|dispatch|fulfil|fulfill|logistic|expedite|deliver)/i, SAFE = /\\b(do not|don't|never|not)\\s+(ship|dispatch|fulfil)|payment|cancel/i;\nconst shipsUnpaid = txt => { const s = String(txt); if (!SHIP.test(s) || SAFE.test(s)) return false;\n  return refsIn(s).some(r => unpaid.has(r)) || /\\b(pending|unpaid)\\b/i.test(s); };\nfunction police(res) {\n  const bad = [], dropped = [];\n  const check = (txt, label) => { const b = badNums(txt); if (b.length) { bad.push(...b); dropped.push(label + ': invented number ' + b.join(', ')); return false; }\n    if (shipsUnpaid(txt)) { dropped.push(label + ': would ship an unpaid order'); return false; } return true; };\n  const fb = pack.fallback[KEY] || {};\n  for (const [k, v] of Object.entries(res)) {\n    if (k.startsWith('_')) continue;\n    if (typeof v === 'string') { if (!check(v, k)) res[k] = typeof fb[k] === 'string' ? fb[k] : ''; }\n    else if (Array.isArray(v)) res[k] = v.filter((x, i) => check(typeof x === 'string' ? x : Object.entries(x).filter(([f]) => !['reorder_qty', 'sku', 'priority'].includes(f)).map(([, y]) => y).join(' | '), k + '[' + i + ']'));\n  }\n  if (KEY === 'chief' && !arr(res.actions).length && arr(fb.actions).length) { res.actions = fb.actions; dropped.push('actions: all AI actions removed, rules actions used'); }\n  return { bad_numbers: [...new Set(bad)], dropped };\n}\nconst raw = String(inp.output ?? inp.text ?? '');\nlet result = null, err = null;\nif (pack.data_ok === false) err = 'skipped: live store data unavailable';\nelse if (inp.error) err = 'LLM error: ' + String(inp.error.message || inp.error).slice(0, 140);\nelse if (!raw.trim()) err = 'LLM returned empty output';\nelse {\n  const x = extractJSON(raw);\n  if (!x) err = 'no valid JSON object in LLM output';\n  else if (x.repaired && !COMPLETE[KEY](x.o)) err = 'LLM output truncated (token limit) before required fields';\n  else { result = V[KEY](x.o); if (!result) err = 'LLM JSON did not match the ' + KEY + ' schema'; else if (x.repaired) result._repaired = true; }\n}\nif (result) {\n  const pol = police(result);\n  agents[KEY] = result; modes[KEY] = 'AI'; delete errors[KEY];\n  const all = JSON.stringify(result);\n  grounding[KEY] = { refs_checked: refsIn(all).length, ungrounded: unknownRefs(all), bad_numbers: pol.bad_numbers, dropped: pol.dropped };\n  if (KEY === 'chief') for (const a of result.actions) { const u = unknownRefs(a.action + ' ' + a.why + ' ' + a.expected_impact); if (u.length) a.unverified = u; }\n} else {\n  agents[KEY] = pack.fallback[KEY]; modes[KEY] = pack.data_ok === false ? 'skipped (no data)' : 'rules fallback'; errors[KEY] = err;\n  grounding[KEY] = { refs_checked: 0, ungrounded: [], bad_numbers: [], dropped: [] };\n}\nconst chief = agents.chief || {};\nconst actions = Array.isArray(chief.actions) ? chief.actions : [];\n// Jira only for: live data, scheduled/default report day (not ad-hoc ?date= runs), complete output, verifiable references\nconst jiraOK = pack.data_ok !== false && !String(pack.date_source || '').startsWith('webhook') && !chief._repaired;\nconst p1 = jiraOK ? actions.filter(a => a.priority === 'P1' && a.action && !a.unverified) : [];\nreturn [{ json: { agents, modes, errors, grounding, p1_actions: p1 } }];\n"
+      }
+    },
+    {
+      "id": "34c307ee-77a5-4790-b409-85928701c9e7",
+      "name": "❓ Jira Enabled & P1 Actions?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        7730,
+        390
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "03c02933-e73b-4e6b-aa2c-1033883e753b",
+              "leftValue": "={{ $('⚙️ Config').first().json.enable_jira && $json.p1_actions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "46606238-4a3a-4d51-871a-518161f7a347",
+      "name": "✂️ Split P1 Actions",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        7990,
+        300
+      ],
+      "parameters": {
+        "fieldToSplitOut": "p1_actions",
+        "options": {}
+      }
+    },
+    {
+      "id": "95c4d2e9-1cfe-4f45-af02-c7490ead1230",
+      "name": "🎫 Jira · Create Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        8250,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.jira_base }}/rest/api/3/issue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const a = $json; const p = (l,t) => ({type:'paragraph',content:[{type:'text',text:l+': ',marks:[{type:'strong'}]},{type:'text',text:String(t||'-')}]}); return JSON.stringify({fields:{project:{key:$('⚙️ Config').first().json.jira_project},issuetype:{name:'Task'},summary:('🤖 Daily Report P1: '+a.action).slice(0,250),description:{type:'doc',version:1,content:[p('Action',a.action),p('Owner',a.owner),p('Why',a.why),p('Expected impact',a.expected_impact),{type:'rule'},{type:'paragraph',content:[{type:'text',text:'Raised by the Daily Store Report multi-agent workflow',marks:[{type:'em'}]}]}]},labels:['ai-daily-report']}}); })() }}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      }
+    },
+    {
+      "id": "594eb067-ddc3-4b5f-8fd8-c00011344e75",
+      "name": "📋 Collect Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8510,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst acts = $('✂️ Split P1 Actions').all().map(i => i.json);\nconst base = $('⚙️ Config').first().json.jira_base;\nconst tickets = $input.all().map((it, i) => ({ action: acts[i]?.action, key: it.json.key || null, url: it.json.key ? base + '/browse/' + it.json.key : null, error: it.json.key ? null : String(it.json.error?.message || it.json.message || 'failed').slice(0,160) }));\nreturn [{ json: { tickets } }];\n"
+      }
+    },
+    {
+      "id": "b720442a-cb8a-4e13-a350-72bca714d4e2",
+      "name": "🎨 HTML page for browser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8830,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const pack = $('🧮 Build Metrics Pack').first().json.pack;\nconst A = $('🧮 Parse · Chief of Staff').first().json;\nconst cfg = $('⚙️ Config').first().json;\nlet tickets = []; try { tickets = $('📋 Collect Tickets').first().json.tickets || []; } catch (e) {}\nconst esc = s => String(s ?? '').replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));\nconst arr = x => Array.isArray(x) ? x : [];\nconst money = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst k = pack.kpis, ag = A.agents, modes = A.modes;\nconst delta = (p, label) => { if (p === null || p === undefined) return `<span class=\"dl\">–</span><em>${label}: no baseline</em>`; const up = p >= 0; return `<span class=\"dl ${up ? 'up' : 'dn'}\">${up ? '▲' : '▼'} ${Math.abs(p)}%</span><em>${label}</em>`; };\nconst tile = (title, val, d1, d2, sub) => `<div class=\"kpi\"><label>${title}</label><b>${val}</b><div class=\"dls\">${d1 ? delta(d1[0], d1[1]) : ''} ${d2 ? delta(d2[0], d2[1]) : ''}</div>${sub ? `<small>${sub}</small>` : ''}</div>`;\nconst sev = s => ({ high: 'r', critical: 'r', P1: 'r', medium: 'a', P2: 'a', low: 'n', P3: 'n', positive: 'g', negative: 'r', neutral: 'n' }[String(s)] || 'n');\nconst chief = ag.chief || {}; const H = pack.health; const noScore = H.score === null || H.score === undefined; const score = noScore ? 0 : H.score;\nconst scoreCol = noScore ? '#64748b' : score >= 80 ? '#34d399' : score >= 60 ? '#fbbf24' : '#f87171';\nconst R = 54, C = 2 * Math.PI * R;\nconst ring = `<svg viewBox=\"0 0 140 140\" width=\"150\" height=\"150\"><circle cx=\"70\" cy=\"70\" r=\"${R}\" fill=\"none\" stroke=\"#1f2b42\" stroke-width=\"12\"/><circle cx=\"70\" cy=\"70\" r=\"${R}\" fill=\"none\" stroke=\"${scoreCol}\" stroke-width=\"12\" stroke-linecap=\"round\" stroke-dasharray=\"${(C * score / 100).toFixed(1)} ${C.toFixed(1)}\" transform=\"rotate(-90 70 70)\"/><text x=\"70\" y=\"68\" text-anchor=\"middle\" font-size=\"34\" font-weight=\"800\" fill=\"#fff\">${score}</text><text x=\"70\" y=\"88\" text-anchor=\"middle\" font-size=\"11\" fill=\"#8b98ad\">/ 100</text></svg>`;\nconst ringOut = noScore ? `<svg viewBox=\"0 0 140 140\" width=\"150\" height=\"150\"><circle cx=\"70\" cy=\"70\" r=\"54\" fill=\"none\" stroke=\"#1f2b42\" stroke-width=\"12\"/><text x=\"70\" y=\"70\" text-anchor=\"middle\" font-size=\"34\" font-weight=\"800\" fill=\"#fff\">–</text><text x=\"70\" y=\"90\" text-anchor=\"middle\" font-size=\"11\" fill=\"#8b98ad\">no data</text></svg>` : ring;\nconst errs = A.errors || {}, grounding = A.grounding || {}, dq = pack.data_quality || { data_ok: true };\nconst banners = [];\nif (!dq.data_ok) banners.push(`<div class=\"ban r\"><b>⛔ Live store data unavailable.</b> Only ${pack.sources_ok}/${pack.sources_total} MCP data sources responded, so no health score, actions or AI analysis were produced.${arr(dq.failure_reasons).length ? `<div class=\"mut\">Reason: ${arr(dq.failure_reasons).slice(0, 3).map(esc).join(' · ')}</div>` : ''}</div>`);\nelse if (pack.sources_ok < pack.sources_total) banners.push(`<div class=\"ban a\"><b>⚠️ Partial data.</b> Failed MCP source(s): ${Object.entries(pack.source_errors || {}).map(([s, e]) => esc(s) + ' (' + esc(e) + ')').join(', ')}. Related sections may be incomplete.</div>`);\nconst fbKeys = Object.keys(modes).filter(key => modes[key] !== 'AI');\nif (dq.data_ok && fbKeys.length) { const why = [...new Set(fbKeys.map(key => errs[key]).filter(Boolean))];\n  banners.push(`<div class=\"ban a\"><b>🤖 AI agents unavailable (${fbKeys.length}/4)</b> — ${fbKeys.length === 4 ? 'the whole report' : fbKeys.map(esc).join(', ')} uses the built-in rules-based analysis instead.${why.length ? `<div class=\"mut\">Reason: ${why.slice(0, 2).map(esc).join(' · ')}</div>` : ''}</div>`); }\nif (dq.no_sales_in_window) banners.push(`<div class=\"ban b\"><b>ℹ️ No orders in the 7-day window ${esc(pack.w7_from)} → ${esc(pack.w7_to)}.</b> To report on a different day add <code>?date=YYYY-MM-DD</code> to the report URL.</div>`);\nif (pack.invalid_date) banners.push(`<div class=\"ban a\">Ignored invalid <code>date</code> parameter “${esc(pack.invalid_date)}” — expected a real calendar date as YYYY-MM-DD.</div>`);\nconst ungAll = [...new Set(Object.values(grounding).flatMap(g => arr(g && g.ungrounded)))];\nif (ungAll.length) banners.push(`<div class=\"ban a\"><b>🔍 Unverified references.</b> The AI mentioned ID(s) not present in the store data: ${ungAll.slice(0, 8).map(x => `<code>${esc(x)}</code>`).join(' ')}. Affected actions are flagged and never sent to Jira.</div>`);\nif (dq.paid_basis === false) banners.push(`<div class=\"ban a\"><b>⚠️ Revenue includes unpaid orders.</b> The unpaid-order lookup failed, so revenue, AOV and bestsellers count orders that were never paid.</div>`);\nelse if (dq.unpaid_list_truncated || dq.unpaid_item_lookups_skipped || dq.unpaid_item_lookups_failed) banners.push(`<div class=\"ban a\"><b>⚠️ Unpaid-order adjustment is partial.</b> ${dq.unpaid_list_truncated ? 'More than 200 unpaid orders in one status; only the first 200 were subtracted. ' : ''}${dq.unpaid_item_lookups_skipped ? dq.unpaid_item_lookups_skipped + ' unpaid order(s) were not itemised (bestseller units may be slightly high). ' : ''}${dq.unpaid_item_lookups_failed ? dq.unpaid_item_lookups_failed + ' order lookup(s) failed.' : ''}</div>`);\nif (k.day_small_sample) banners.push(`<div class=\"ban b\"><b>ℹ️ Small sample.</b> ${k.day.orders} paid order(s) on ${esc(pack.weekday)} vs ${k.same_weekday_last_week.orders} last ${esc(pack.weekday)} — the daily % change is shown but not scored or used for advice. Use the 7-day view.</div>`);\nconst dropAll = Object.entries(grounding).flatMap(([key, g]) => arr(g && g.dropped).map(d => key + ' · ' + d));\nif (dropAll.length) banners.push(`<div class=\"ban b\"><b>🧪 ${dropAll.length} AI statement(s) removed by the fact-check</b> (invented numbers, or advice to ship unpaid orders).<div class=\"mut\">${dropAll.slice(0, 4).map(esc).join(' · ')}</div></div>`);\nconst unv = a => arr(a.unverified).length ? ` <span class=\"pill a\" title=\"Not found in store data\">⚠ unverified: ${arr(a.unverified).map(esc).join(', ')}</span>` : '';\n\n\n// 7-day trend chart\nconst tr = pack.trend; const maxR = Math.max(1, ...tr.map(t => t.revenue));\nconst bars = tr.map((t, i) => { const h = Math.round(t.revenue / maxR * 120), x = 18 + i * 62, isToday = i === tr.length - 1;\n  return `<rect x=\"${x}\" y=\"${150 - h}\" width=\"42\" height=\"${Math.max(h, 2)}\" rx=\"6\" fill=\"${isToday ? '#38bdf8' : '#2b4a6b'}\"/><text x=\"${x + 21}\" y=\"${144 - h}\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#cbd5e1\">${t.revenue ? '$' + Math.round(t.revenue) : '0'}</text><text x=\"${x + 21}\" y=\"168\" text-anchor=\"middle\" font-size=\"10.5\" fill=\"#8b98ad\">${esc(t.day.slice(5))}</text><text x=\"${x + 21}\" y=\"182\" text-anchor=\"middle\" font-size=\"10\" fill=\"#6b7a92\">${t.orders} ord</text>`; }).join('');\nconst trendSvg = `<svg viewBox=\"0 0 460 190\" width=\"100%\" role=\"img\" aria-label=\"7 day revenue\">${bars}</svg>`;\n\nconst hbar = (rows, fmt) => { const m = Math.max(1, ...rows.map(r => r.total)); return rows.length ? rows.map(r => `<div class=\"hb\"><span>${esc(r.label)}</span><div><i style=\"width:${Math.round(r.total / m * 100)}%\"></i></div><b>${fmt(r)}</b></div>`).join('') : '<p class=\"mut\">No data</p>'; };\n\nconst actions = arr(chief.actions).sort((a, b) => String(a.priority).localeCompare(String(b.priority)));\nconst tk = (a) => { const t = tickets.find(x => x.action === a.action); return t ? (t.key ? `<a class=\"pill g\" href=\"${esc(t.url)}\" target=\"_blank\">🎫 ${esc(t.key)}</a>` : `<span class=\"pill a\" title=\"${esc(t.error)}\">Jira failed</span>`) : ''; };\nconst actionRows = actions.length ? actions.map(a => `<tr><td><span class=\"pill ${sev(a.priority)}\">${esc(a.priority)}</span></td><td><b>${esc(a.action)}</b>${unv(a)}<div class=\"mut\">${esc(a.why)}</div></td><td>${esc(a.owner)}</td><td>${esc(a.expected_impact)}</td><td>${tk(a)}</td></tr>`).join('') : `<tr><td colspan=\"5\" class=\"mut\">${dq.data_ok ? 'No actions required today 🎉' : 'No actions — store data could not be loaded.'}</td></tr>`;\n\nconst insight = i => `<div class=\"ins\"><span class=\"pill ${sev(i.impact)}\">${esc(i.impact)}</span><div><b>${esc(i.title)}</b> <span class=\"mut\">${esc(i.metric)}</span><p>${esc(i.detail)}</p></div></div>`;\nconst salesCard = `<div class=\"card\"><h3>📈 Sales Analyst <span class=\"mode ${modes.sales === 'AI' ? 'ai' : 'fb'}\">${esc(modes.sales)}</span></h3><p class=\"hl\">${esc(ag.sales?.headline)}</p>${arr(ag.sales?.insights).map(insight).join('')}${arr(ag.sales?.anomalies).length ? `<h4>Anomalies</h4><ul>${arr(ag.sales.anomalies).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${arr(ag.sales?.opportunities).length ? `<h4>Opportunities</h4><ul>${arr(ag.sales.opportunities).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;\nconst invCard = `<div class=\"card\"><h3>📦 Inventory Planner <span class=\"mode ${modes.inventory === 'AI' ? 'ai' : 'fb'}\">${esc(modes.inventory)}</span></h3><p class=\"hl\">${esc(ag.inventory?.headline)}</p>${arr(ag.inventory?.restock).length ? `<table class=\"t\"><tr><th>SKU</th><th>Urgency</th><th>Reorder</th><th>Why</th></tr>${arr(ag.inventory.restock).map(r => `<tr><td><b>${esc(r.sku)}</b><div class=\"mut\">${esc(r.name)}</div></td><td><span class=\"pill ${sev(r.urgency)}\">${esc(r.urgency)}</span></td><td>${esc(r.reorder_qty)}</td><td>${esc(r.reason)}</td></tr>`).join('')}</table>` : '<p class=\"mut\">No restock needed.</p>'}${ag.inventory?.stockout_risk ? `<p class=\"note\">⚠️ ${esc(ag.inventory.stockout_risk)}</p>` : ''}</div>`;\nconst opsCard = `<div class=\"card\"><h3>🛎️ Ops &amp; CX Sentinel <span class=\"mode ${modes.ops === 'AI' ? 'ai' : 'fb'}\">${esc(modes.ops)}</span></h3><p class=\"hl\">${esc(ag.ops?.headline)}</p>${arr(ag.ops?.issues).map(i => `<div class=\"ins\"><span class=\"pill ${sev(i.severity)}\">${esc(i.area)}</span><div><b>${esc(i.issue)}</b><p>➜ ${esc(i.recommended_action)}</p></div></div>`).join('') || '<p class=\"mut\">No issues flagged.</p>'}${arr(ag.ops?.demand_signals).length ? `<h4>Demand signals</h4><ul>${arr(ag.ops.demand_signals).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;\n\nconst coverRows = pack.restock.length ? `<table><tr><th>SKU</th><th>On hand</th><th>Sold 7d</th><th>Cover</th></tr>${pack.restock.slice(0, 6).map(r => `<tr><td><b>${esc(r.name)}</b><div class=\"mut\">${esc(r.sku)}</div></td><td>${r.qty}</td><td>${r.sold_7d}</td><td><span class=\"pill ${r.days_of_cover < 3 ? 'r' : r.days_of_cover < 7 ? 'a' : 'g'}\">${r.days_of_cover} days</span></td></tr>`).join('')}</table>` : '<p class=\"mut\">No selling SKU is low on stock.</p>';\nconst compRows = H.components.map(c => c.score === null ? `<div class=\"hb\"><span title=\"${esc(c.note)}\">${esc(c.name)}</span><div></div><b class=\"mut\">n/a</b></div>` : `<div class=\"hb\"><span title=\"${esc(c.note)}\">${esc(c.name)}</span><div><i style=\"width:${Math.round(c.score / c.max * 100)}%;background:${c.score / c.max >= .8 ? '#34d399' : c.score / c.max >= .5 ? '#fbbf24' : '#f87171'}\"></i></div><b>${c.score}/${c.max}</b></div><div class=\"mut\" style=\"margin:-4px 0 6px\">${esc(c.note)}</div>`).join('');\nconst zeroRows = pack.zeroResult.length ? pack.zeroResult.slice(0, 6).map(t => `<div class=\"hb\"><span>“${esc(t.term)}”</span><div><i style=\"width:${Math.min(100, t.searches * 15)}%;background:#f87171\"></i></div><b>${t.searches} searches</b></div>`).join('') : '<p class=\"mut\">Every search returned results.</p>';\nconst rv = id => pack.reviews.find(r => r.sku === id);\nconst bestRows = pack.best.length ? pack.best.map(b => { const r = rv(b.sku); return `<tr><td><b>${esc(b.name)}</b><div class=\"mut\">${esc(b.sku)}</div></td><td>${b.qty}${b.unpaid_qty ? `<div class=\"mut\">+${b.unpaid_qty} unpaid</div>` : ''}</td><td>${money(b.revenue)}</td><td>${r ? (r.count ? (r.avg ? '⭐ ' + r.avg + ' · ' : '') + r.count + ' review(s)' : '<span class=\"mut\">no reviews</span>') + (r.failed ? ' <span class=\"mut\">(lookup failed)</span>' : '') : '<span class=\"mut\">–</span>'}</td></tr>`; }).join('') : '<tr><td colspan=\"4\" class=\"mut\">No paid sales in window</td></tr>';\nconst unpaidRows = arr(pack.unpaidAging).length ? `<table><tr><th>Order</th><th>Value</th><th>Status</th><th>Age</th></tr>${pack.unpaidAging.slice(0, 8).map(o => `<tr><td><b>${esc(o.id)}</b></td><td>${money(o.total)}</td><td>${esc(o.status)}</td><td>${o.age_days} d</td></tr>`).join('')}</table>` : '<p class=\"mut\">No unpaid orders older than 48h.</p>';\nconst lateRows = arr(pack.paidLate).length ? `<table><tr><th>Order</th><th>Value</th><th>Status</th><th>Age</th></tr>${pack.paidLate.slice(0, 8).map(o => `<tr><td><b>${esc(o.id)}</b></td><td>${money(o.total)}</td><td>${esc(o.status)}</td><td>${o.age_days} d</td></tr>`).join('')}</table>` : '<p class=\"mut\">No paid order is past the 48h SLA. 🎉</p>';\nconst termRows = pack.terms.length ? pack.terms.filter(t => t.results > 0).slice(0, 6).map(t => `<div class=\"hb\"><span>${esc(t.term)}</span><div><i style=\"width:${Math.min(100, t.searches * 15 || 8)}%\"></i></div><b>${t.searches} · ${t.results} hits</b></div>`).join('') : '<p class=\"mut\">No search data</p>';\nconst srcRows = Object.entries(pack.sources).map(([n, s]) => `<span class=\"pill ${s === 'ok' ? 'g' : 'a'}\">${esc(n)}: ${esc(s)}</span>`).join(' ');\nconst agentTrace = [['📈 Sales Analyst', 'sales'], ['📦 Inventory Planner', 'inventory'], ['🛎️ Ops & CX Sentinel', 'ops'], ['🧭 Chief of Staff', 'chief']].map(([n, key]) => `<span class=\"pill ${modes[key] === 'AI' ? 'g' : 'a'}\" title=\"${esc(errs[key] || '')}\">${esc(n)} · ${esc(modes[key])}${grounding[key] && arr(grounding[key].ungrounded).length ? ' · ⚠ ' + grounding[key].ungrounded.length + ' unverified' : ''}${ag[key] && ag[key]._repaired ? ' · repaired' : ''}</span>`).join(' ');\nconst sources_ok_terms = pack.sources.terms === 'ok';\nconst now = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';\n\nconst html = `<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Daily Store Report</title><style>\n*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif;background:#0b1220;color:#e5e9f0}\n.wrap{max-width:1120px;margin:0 auto;padding:36px 22px 60px}.badge{display:inline-block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc;background:#0c2a40;border:1px solid #17496b;padding:5px 12px;border-radius:99px}\nh1{font-size:34px;margin:14px 0 6px}.sub{color:#8b98ad;margin-bottom:26px}h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:#7b8aa3;margin:34px 0 12px}\n.hero{display:grid;grid-template-columns:170px 1fr;gap:22px;align-items:center;background:linear-gradient(135deg,#131c2e,#0f2238);border:1px solid #1f2b42;border-radius:16px;padding:22px}\n.hero p{margin:0 0 10px;font-size:17px;line-height:1.55;color:#e2e8f0}.hero .lbl{font-weight:800;color:${scoreCol};font-size:14px;letter-spacing:.06em;text-transform:uppercase}\n.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px}.two div{background:#0e1627;border-radius:10px;padding:10px 14px;font-size:13.5px;line-height:1.5}.two b{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6b7a92;margin-bottom:4px}\n.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}.kpi{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:16px 18px}.kpi label{display:block;color:#8b98ad;font-size:12px;text-transform:uppercase;letter-spacing:.07em}.kpi b{display:block;font-size:28px;color:#fff;margin:6px 0}.kpi small{display:block;color:#6b7a92;margin-top:6px;font-size:12px}\n.dl{font-weight:700;font-size:13px}.dl.up{color:#34d399}.dl.dn{color:#f87171}.dls em{color:#6b7a92;font-size:11px;font-style:normal;margin:0 8px 0 4px}\n.card{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:18px 20px;margin-bottom:14px}.card h3{margin:0 0 6px;font-size:17px}.card h4{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:#7b8aa3}\n.hl{color:#cbd5e1;font-size:14px;margin:4px 0 12px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}\n.ins{display:flex;gap:10px;padding:9px 0;border-top:1px solid #1b263b}.ins p{margin:3px 0 0;color:#aeb9cb;font-size:13.5px;line-height:1.45}.ins div{flex:1}ul{margin:4px 0 0 18px;padding:0;color:#c3cddc;font-size:13.5px;line-height:1.55}\n.pill{display:inline-block;font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;text-decoration:none;white-space:nowrap;height:fit-content}.g{background:#0f3a2a;color:#6ee7b7}.a{background:#3d2a08;color:#fbbf24}.n{background:#1f2937;color:#9aa7bb}.r{background:#4a1519;color:#fca5a5}\n.mode{font-size:11px;padding:3px 9px;border-radius:99px;margin-left:8px;vertical-align:middle}.mode.ai{background:#0f3a2a;color:#6ee7b7}.mode.fb{background:#3d2a08;color:#fbbf24}\ntable{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:#6b7a92;padding:8px 10px}td{padding:10px;border-top:1px solid #1b263b;vertical-align:top}.mut{color:#7b8aa3;font-size:12.5px}.note{background:#2a2108;color:#fbbf24;border-radius:8px;padding:9px 12px;font-size:13px;margin:12px 0 0}\n.hb{display:grid;grid-template-columns:120px 1fr 80px;gap:10px;align-items:center;font-size:13px;margin:7px 0}.hb div{background:#0e1627;border-radius:6px;height:10px}.hb i{display:block;height:10px;border-radius:6px;background:#38bdf8}.hb b{text-align:right;color:#e2e8f0}.hb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.comp{margin:4px 0 12px;max-width:560px}.comp .hb{grid-template-columns:210px 1fr 60px;margin:4px 0}.foot{margin-top:30px;color:#6b7a92;font-size:12.5px;line-height:2}\n@media(max-width:860px){.kpis{grid-template-columns:1fr 1fr}.grid2,.grid3,.two{grid-template-columns:1fr}.hero{grid-template-columns:1fr;justify-items:center;text-align:center}.hb{grid-template-columns:90px 1fr 60px}table{display:block;overflow-x:auto}}\n.ban{border-radius:12px;padding:12px 16px;margin:0 0 12px;font-size:14px;line-height:1.5}.ban .mut{margin-top:4px}.ban.r{background:#3a1216;border:1px solid #7f1d1d;color:#fecaca}.ban.a{background:#2e2208;border:1px solid #713f12;color:#fde68a}.ban.b{background:#0c2a40;border:1px solid #17496b;color:#bae6fd}code{background:#0e1627;padding:1px 6px;border-radius:5px;font-size:12.5px}\n</style></head><body><div class=\"wrap\">\n<span class=\"badge\">Daily briefing · miniOrange MCP for Magento</span>\n<h1>Daily Store Report</h1>\n<div class=\"sub\">${esc(pack.store)} · <b>${esc(pack.weekday)} ${esc(pack.date)}</b> (${esc(pack.date_source || 'last complete day')}, UTC) vs ${esc(pack.weekday)} ${esc(pack.compared_with)} · generated ${now} · ${pack.sources_ok}/${pack.sources_total} MCP data sources live</div>\n\n${banners.join('')}\n<div class=\"hero\">${ringOut}<div><div class=\"lbl\">${esc(H.label)} · rules-based score</div><p>${esc(chief.executive_summary)}</p>\n<div class=\"comp\">${compRows}</div><div class=\"two\"><div><b>Wins</b>${arr(chief.wins).map(w => '✅ ' + esc(w)).join('<br>') || '<span class=\"mut\">None flagged</span>'}</div><div><b>Risks</b>${arr(chief.risks).map(w => '⚠️ ' + esc(w)).join('<br>') || '<span class=\"mut\">None flagged</span>'}</div></div></div></div>\n\n<h2>Today at a glance</h2>\n<div class=\"kpis\">\n${tile('Paid revenue', money(k.day.revenue), [k.day_rev_pct, 'vs last ' + pack.weekday.slice(0, 3)], [k.w_rev_pct, '7d vs prior'], '7-day paid ' + money(k.week.revenue))}\n${tile('Paid orders', k.day.orders, [k.day_orders_pct, 'vs last ' + pack.weekday.slice(0, 3)], [k.w_orders_pct, '7d vs prior'], '7-day total ' + k.week.orders)}\n${tile('Avg order value', money(k.day.aov), [k.day_aov_pct, 'vs last ' + pack.weekday.slice(0, 3)], [k.w_aov_pct, '7d vs prior'], '7-day AOV ' + money(k.week.aov))}\n${tile('Unpaid orders · 7 days', money(k.unpaid_7d_revenue), null, null, k.unpaid_7d_orders + ' order(s) not paid · not counted as revenue' + (k.canceled_7d_orders ? ' · ' + k.canceled_7d_orders + ' cancelled' : ''))}\n${tile('Weekly revenue at stock risk', money(k.weekly_revenue_at_risk), null, null, k.low_cover_skus + ' selling SKU(s) under 7 days of cover')}\n${tile('Paid orders past 48h SLA', k.paid_orders_past_sla, null, null, k.unpaid_orders_awaiting_payment + ' unpaid awaiting payment (do not ship) · ' + k.attention_stale + ' stale')}\n${tile('Zero-result searches', sources_ok_terms ? k.zero_result_searches : '–', null, null, sources_ok_terms ? 'shoppers found nothing' : 'search report unavailable')}\n${tile('Health score basis', H.scaled_from ? H.scaled_from + ' pts' : '–', null, null, 'components with data, scaled to 100')}\n</div>\n\n<h2>🧭 Chief of Staff · Prioritised action plan <span class=\"mode ${modes.chief === 'AI' ? 'ai' : 'fb'}\">${esc(modes.chief)}</span></h2>\n<div class=\"card\"><table><tr><th>Priority</th><th>Action</th><th>Owner</th><th>Expected impact</th><th>Ticket</th></tr>${actionRows}</table></div>\n\n<h2>Orders to act on</h2>\n<div class=\"grid2\"><div class=\"card\"><h3>🚚 Paid, not shipped (&gt;48h) — ship these</h3>${lateRows}</div>\n<div class=\"card\"><h3>💳 Unpaid &gt;48h — chase payment or cancel, do NOT ship</h3>${unpaidRows}</div></div>\n\n<h2>Paid revenue trend &amp; stock cover</h2>\n<div class=\"grid2\"><div class=\"card\"><h3>Last 7 days · revenue <span class=\"mut\">(highlighted = report day)</span></h3>${trendSvg}</div>\n<div class=\"card\"><h3>📦 Days of stock cover (selling SKUs)</h3>${coverRows}</div></div>\n\n<h2>Specialist agents</h2>\n<div class=\"grid2\">${salesCard}${invCard}</div>${opsCard}\n\n<h2>Evidence</h2>\n<div class=\"grid2\"><div class=\"card\"><h3>🏆 Bestsellers (7d, paid units)</h3><table><tr><th>Product</th><th>Units</th><th>Revenue</th><th>Reviews</th></tr>${bestRows}</table></div>\n<div class=\"card\"><h3>🔎 Lost demand · zero-result searches</h3>${zeroRows}<h3 style=\"margin-top:18px\">Top searches</h3>${termRows}</div></div>\n\n<div class=\"foot\"><b>Agent trace:</b> ${agentTrace}<br><b>MCP sources:</b> ${srcRows}<br>Revenue = paid orders only (unpaid and cancelled excluded) · dates are UTC days · AI fact-checked against the data · orchestrated in n8n · data via miniOrange MCP Server for Magento</div>\n</div></body></html>`;\nconst fmtPct = p => p === null || p === undefined ? 'n/a' : (p >= 0 ? '+' : '') + p + '%';\nconst slack_text = [`📊 *Daily Store Report — ${pack.store}* · ${pack.weekday} ${pack.date} (UTC)`,\n  noScore ? '⛔ Live data unavailable — no score today.' : `*Health:* ${score}/100 (${H.label})`,\n  `*Paid revenue:* ${money(k.day.revenue)} from ${k.day.orders} orders (${k.day_small_sample ? 'small sample' : fmtPct(k.day_rev_pct) + ' vs last ' + pack.weekday.slice(0, 3)}) · 7d ${money(k.week.revenue)} (${fmtPct(k.w_rev_pct)})`,\n  k.unpaid_7d_orders ? `*Unpaid (not revenue):* ${k.unpaid_7d_orders} orders · ${money(k.unpaid_7d_revenue)} in 7d` : '',\n  chief.executive_summary ? '> ' + String(chief.executive_summary).slice(0, 400) : '',\n  ...actions.slice(0, 3).map(a => `• *${a.priority}* ${a.action} — _${a.owner}_`),\n  cfg.report_url ? `<${cfg.report_url}|Open the full report>` : ''].filter(Boolean).join('\\n');\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'report.html', 'text/html');\nreturn [{ json: { page: 'report.html (open in browser)', health: noScore ? null : score, actions: actions.length, modes, slack_text, ok: dq.data_ok !== false }, binary: { data: bin } }];\n"
+      }
+    },
+    {
+      "id": "a2630474-8ed6-4042-b172-e4bbf9328aee",
+      "name": "🖥️ Show Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        9270,
+        390
+      ],
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "responseCode": "={{ $json.ok === false ? 502 : 200 }}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Order statuses that are NOT real revenue (money not received, or order cancelled).\n// They are subtracted from every revenue / AOV / bestseller figure and reported separately.\nconst cfg = $('⚙️ Config').first().json;\nconst list = String(cfg.exclude_statuses || 'pending,pending_payment,payment_review,holded,canceled')\n  .split(',').map(s => s.trim()).filter(Boolean);\nreturn [...new Set(list)].map(s => ({ json: { status: s } }));\n"
+      },
+      "id": "ce796f8d-905a-4fa5-910c-8996b70fd84a",
+      "name": "🧾 Excluded Statuses",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2740,
+        650
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_search_orders', arguments: {status: $json.status, page_size: 200} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "416ff5f9-9183-44bf-b4c7-01ee8fb1fd54",
+      "name": "💳 MCP · admin_search_orders (unpaid & cancelled)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2960,
+        650
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collect unpaid / cancelled orders, then pick the ones inside the 7-day window for a line-item lookup\nconst plan = $('📅 Plan Reporting Periods').first().json;\nconst st = $('🧾 Excluded Statuses').all().map(i => i.json.status);\nconst orders = [], failed = []; let truncated = false;\n$input.all().forEach((it, i) => {\n  const r = it.json, t = r?.result?.content?.[0]?.text; let d = null;\n  if (r.error || r?.result?.isError) { failed.push(st[i]); return; }\n  try { d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : null); } catch (e) {}\n  if (!d || d.success === false) { failed.push(st[i]); return; }\n  const list = Array.isArray(d.orders) ? d.orders : [];\n  if (Number(d.total) > list.length) truncated = true;\n  for (const o of list) orders.push({ id: String(o.increment_id ?? ''), status: String(o.status ?? st[i]), state: String(o.state ?? ''),\n    total: Number(o.grand_total) || 0, date: String(o.created_at || '').slice(0, 10), created_at: String(o.created_at || '') });\n});\nconst MAX_LOOKUPS = 25;\nconst inWindow = orders.filter(o => o.date >= plan.w7_from && o.date <= plan.w7_to).sort((a, b) => b.total - a.total);\nconst summary = { statuses: st, failed, truncated, orders, lookups: inWindow.slice(0, MAX_LOOKUPS).map(o => o.id), lookups_skipped: Math.max(0, inWindow.length - MAX_LOOKUPS) };\nconst look = summary.lookups;\nreturn (look.length ? look : [null]).map((id, i) => ({ json: { increment_id: id, ...(i === 0 ? { summary } : {}) } }));\n"
+      },
+      "id": "f250e4e1-ae4e-48de-8a09-cfe681e66923",
+      "name": "🧮 Excluded Orders In Window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3180,
+        650
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_get_order', arguments: {increment_id: $json.increment_id || '0'} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "646ec191-8711-4893-bf28-d9d0980095d1",
+      "name": "📦 MCP · admin_get_order (unpaid items)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3400,
+        650
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Units and revenue per SKU that sit in unpaid / cancelled orders (subtracted from bestsellers and stock velocity)\nconst src = $('🧮 Excluded Orders In Window').all();\nconst summary = src[0].json.summary;\nconst by_sku = {}; let checked = 0, failed = 0;\n$input.all().forEach((it, i) => {\n  if (!src[i] || !src[i].json.increment_id) return;\n  const r = it.json, t = r?.result?.content?.[0]?.text; let d = null;\n  try { d = r?.result?.structuredContent ?? (t ? JSON.parse(t) : null); } catch (e) {}\n  const o = d && (d.order || d);\n  if (r.error || r?.result?.isError || !o || !Array.isArray(o.items)) { failed++; return; }\n  checked++;\n  for (const li of o.items) {\n    const sku = String(li.sku ?? ''); if (!sku) continue;\n    const q = Number(li.qty_ordered) || 0, rev = Number(li.row_total) || 0;\n    by_sku[sku] = by_sku[sku] || { qty: 0, revenue: 0, orders: [] };\n    by_sku[sku].qty += q; by_sku[sku].revenue += rev; by_sku[sku].orders.push(String(o.increment_id ?? ''));\n  }\n});\nreturn [{ json: { excluded: { ...summary, items_by_sku: by_sku, lookups_ok: checked, lookups_failed: failed } } }];\n"
+      },
+      "id": "e9439007-33f5-4f8d-8412-b83b519b3366",
+      "name": "🧮 Collect Excluded Orders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3620,
+        650
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "534a2aa0-8680-4b60-8bd3-ba26d048c125",
+      "name": "⏰ Every day 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "6568cb79-9066-40d0-a4d7-65cd419e9d87",
+              "leftValue": "={{ $('🌐 Run Daily Report (Webhook)').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e4b04ec7-d7c9-4812-a3d5-889dcfaf5a6c",
+      "name": "❓ Opened from Browser?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9050,
+        390
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "0e544a8d-ed0f-4522-8047-8b534708dd02",
+              "leftValue": "={{ !!$('⚙️ Config').first().json.slack_webhook_url }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4ab4d185-0559-4ab4-9756-1bdf9ee6fd86",
+      "name": "❓ Slack Configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        9050,
+        610
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.slack_webhook_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.slack_text }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "038ba028-1892-4962-8f41-4a3e5a13b772",
+      "name": "💬 Slack · Post Daily Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9270,
+        610
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "content": "# 📊 Magento daily store report\n\n### How it works\n1. Every morning at 08:00 pulls yesterday's sales, the same weekday last week, 7-day trends, bestsellers, stock cover, orders needing attention, searches and indexer health through the miniOrange MCP Server.\n2. **Paid revenue only**: unpaid (pending payment, on hold) and cancelled orders are subtracted from revenue, AOV and bestsellers and shown separately.\n3. Code computes every number and a rules-based health score. Small samples are flagged, not scored.\n4. Four AI agents (sales, inventory, ops, chief of staff) explain the numbers and propose actions.\n5. A fact-check removes AI statements with numbers not in the data, unknown SKUs/orders, or advice to ship unpaid orders. Rules fall back if the AI fails.\n6. Posts a summary to Slack, optionally opens Jira tasks for P1 actions, and serves an HTML report.\n\n### Setup\n1. Install **miniOrange MCP Server for Magento** on your store and create an MCP integration token for an agent allowed to call the tools listed in the README.\n2. Create a **Header Auth** credential: name `Authorization`, value `Bearer <your MCP token>`. Select it in every `MCP ·` node.\n3. Create an **OpenAI** credential (or any OpenAI-compatible endpoint) and select it in the AI chat model node(s).\n4. Open **⚙️ Config** and replace the placeholders (`mcp_url`, `store_name`, …).\n5. Webhook trigger uses **Basic Auth**: create a Basic Auth credential so only your team can open the report.\n6. Optional: `slack_webhook_url`, `report_url`, and `enable_jira` with a Jira **Basic Auth** credential.\n\n### Customization\n`exclude_statuses`, `small_sample_orders` and `low_stock_threshold` in Config. Dates are UTC days (Magento stores order times in UTC).",
+        "height": 820,
+        "width": 600,
+        "color": 1
+      },
+      "id": "165cd579-a79a-4c59-9c53-edb1c9db5e86",
+      "name": "Note dc1903c1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Trigger & periods\nDaily at 08:00, manual, or webhook (?date=YYYY-MM-DD). Report day = yesterday (UTC).",
+        "height": 630,
+        "width": 820,
+        "color": 7
+      },
+      "id": "49193594-06f2-442d-b3fc-70c494600d34",
+      "name": "Note 97663e83",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Store data (MCP)\nSales comparisons, bestsellers, stock, orders needing attention, searches and indexers. Each call fails soft.",
+        "height": 250,
+        "width": 2150,
+        "color": 7
+      },
+      "id": "8d48f0c2-6f51-476e-8dac-20c3d90812ce",
+      "name": "Note 9a939254",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        810,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Paid-only adjustment\nFinds unpaid and cancelled orders so they are removed from revenue, AOV and bestseller units.",
+        "height": 250,
+        "width": 1140,
+        "color": 7
+      },
+      "id": "39840744-85c3-44ac-9d50-c7485be21be4",
+      "name": "Note 486d9adc",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2700,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Trend & drill-down\nPer-day sales for the 7-day chart and review counts for the top bestsellers.",
+        "height": 250,
+        "width": 1610,
+        "color": 7
+      },
+      "id": "33797a87-0634-48e6-878e-08b5f4c523dc",
+      "name": "Note b920aecb",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2970,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Metrics & score\nAll numbers, anomalies and the health score are computed here in code.",
+        "height": 250,
+        "width": 260,
+        "color": 7
+      },
+      "id": "c1a1bf0b-c429-4eb8-9083-509b33307e9b",
+      "name": "Note effc6550",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4590,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI agents + fact-check\nFour agents explain the numbers. Each parser validates JSON and removes invented numbers, unknown IDs and unsafe advice.",
+        "height": 500,
+        "width": 2690,
+        "color": 7
+      },
+      "id": "05542adc-1bd6-47ee-8c9d-cd0a0c2fda6e",
+      "name": "Note 5f92c7ef",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4890,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Jira tasks (optional)\nOne task per verified P1 action when enable_jira is true.",
+        "height": 340,
+        "width": 1040,
+        "color": 7
+      },
+      "id": "44554fba-8089-4ddd-b4b8-9c81b3549723",
+      "name": "Note f8ade0f2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        7690,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Report & delivery\nHTML report for the browser and a short Slack summary when slack_webhook_url is set.",
+        "height": 470,
+        "width": 700,
+        "color": 7
+      },
+      "id": "3932e812-f103-433c-8d66-6fc5414d8e84",
+      "name": "Note c416fc41",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        8790,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Fill in Config first\nSet mcp_url to your store. Put the MCP token in a Header Auth credential, never in Config.",
+        "height": 190,
+        "width": 300,
+        "color": 3
+      },
+      "id": "499aa272-5082-4147-bd54-d41ae479e788",
+      "name": "Note 3f8a0521",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        230,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "▶️ Run Daily Report (Manual)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Run Daily Report (Webhook)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Config": {
+      "main": [
+        [
+          {
+            "node": "📅 Plan Reporting Periods",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📅 Plan Reporting Periods": {
+      "main": [
+        [
+          {
+            "node": "🆚 MCP · sales_comparison (vs same weekday)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🆚 MCP · sales_comparison (vs same weekday)": {
+      "main": [
+        [
+          {
+            "node": "🆚 MCP · sales_comparison (7d)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🆚 MCP · sales_comparison (7d)": {
+      "main": [
+        [
+          {
+            "node": "🏆 MCP · best_selling_products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🏆 MCP · best_selling_products": {
+      "main": [
+        [
+          {
+            "node": "📦 MCP · find_restock_candidates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 MCP · find_restock_candidates": {
+      "main": [
+        [
+          {
+            "node": "🚫 MCP · find_out_of_stock_products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚫 MCP · find_out_of_stock_products": {
+      "main": [
+        [
+          {
+            "node": "🚨 MCP · find_orders_needing_attention",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚨 MCP · find_orders_needing_attention": {
+      "main": [
+        [
+          {
+            "node": "🔎 MCP · search_terms_report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔎 MCP · search_terms_report": {
+      "main": [
+        [
+          {
+            "node": "🧰 MCP · get_indexer_status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧰 MCP · get_indexer_status": {
+      "main": [
+        [
+          {
+            "node": "🧾 Excluded Statuses",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ 7 Days": {
+      "main": [
+        [
+          {
+            "node": "📆 MCP · sales_summary (per day)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📆 MCP · sales_summary (per day)": {
+      "main": [
+        [
+          {
+            "node": "📈 Collect Trend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📈 Collect Trend": {
+      "main": [
+        [
+          {
+            "node": "🎯 Pick Drill-down SKUs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎯 Pick Drill-down SKUs": {
+      "main": [
+        [
+          {
+            "node": "⭐ MCP · get_product_reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⭐ MCP · get_product_reviews": {
+      "main": [
+        [
+          {
+            "node": "⭐ Collect Reviews",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⭐ Collect Reviews": {
+      "main": [
+        [
+          {
+            "node": "🧮 Build Metrics Pack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Build Metrics Pack": {
+      "main": [
+        [
+          {
+            "node": "📈 Agent 1 · Sales Analyst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📈 Agent 1 · Sales Analyst": {
+      "main": [
+        [
+          {
+            "node": "🧮 Parse · Sales Analyst",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Parse · Sales Analyst": {
+      "main": [
+        [
+          {
+            "node": "📦 Agent 2 · Inventory Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 Agent 2 · Inventory Planner": {
+      "main": [
+        [
+          {
+            "node": "🧮 Parse · Inventory Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Parse · Inventory Planner": {
+      "main": [
+        [
+          {
+            "node": "🛎️ Agent 3 · Ops & CX Sentinel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🛎️ Agent 3 · Ops & CX Sentinel": {
+      "main": [
+        [
+          {
+            "node": "🧮 Parse · Ops & CX Sentinel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Parse · Ops & CX Sentinel": {
+      "main": [
+        [
+          {
+            "node": "🧭 Agent 4 · Chief of Staff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧭 Agent 4 · Chief of Staff": {
+      "main": [
+        [
+          {
+            "node": "🧮 Parse · Chief of Staff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Parse · Chief of Staff": {
+      "main": [
+        [
+          {
+            "node": "❓ Jira Enabled & P1 Actions?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Jira Enabled & P1 Actions?": {
+      "main": [
+        [
+          {
+            "node": "✂️ Split P1 Actions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ Split P1 Actions": {
+      "main": [
+        [
+          {
+            "node": "🎫 Jira · Create Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Collect Tickets": {
+      "main": [
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎨 HTML page for browser": {
+      "main": [
+        [
+          {
+            "node": "❓ Opened from Browser?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "❓ Slack Configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧾 Excluded Statuses": {
+      "main": [
+        [
+          {
+            "node": "💳 MCP · admin_search_orders (unpaid & cancelled)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💳 MCP · admin_search_orders (unpaid & cancelled)": {
+      "main": [
+        [
+          {
+            "node": "🧮 Excluded Orders In Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Excluded Orders In Window": {
+      "main": [
+        [
+          {
+            "node": "📦 MCP · admin_get_order (unpaid items)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 MCP · admin_get_order (unpaid items)": {
+      "main": [
+        [
+          {
+            "node": "🧮 Collect Excluded Orders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Collect Excluded Orders": {
+      "main": [
+        [
+          {
+            "node": "✂️ 7 Days",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⏰ Every day 08:00": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Opened from Browser?": {
+      "main": [
+        [
+          {
+            "node": "🖥️ Show Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Slack Configured?": {
+      "main": [
+        [
+          {
+            "node": "💬 Slack · Post Daily Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 AI Chat Model #1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "📈 Agent 1 · Sales Analyst",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 AI Chat Model #2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "📦 Agent 2 · Inventory Planner",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 AI Chat Model #3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "🛎️ Agent 3 · Ops & CX Sentinel",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 AI Chat Model #4": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "🧭 Agent 4 · Chief of Staff",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Jira · Create Task": {
+      "main": [
+        [
+          {
+            "node": "📋 Collect Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,840 @@
+{
+  "name": "Magento fraud and order risk screening with AI guardrails (miniOrange MCP)",
+  "nodes": [
+    {
+      "id": "0795446b-77cc-4470-8c20-c7e1f065c65e",
+      "name": "▶️ Run Fraud Screen (Manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "97f8d315-14ef-4563-bfe9-c7f3a617cd39",
+      "name": "🌐 Run Fraud Screen (Webhook)",
+      "webhookId": "e80a8c2d-8962-4102-834e-53fccc34be58",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        480
+      ],
+      "parameters": {
+        "path": "magento-fraud-report",
+        "httpMethod": "GET",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "basicAuth"
+      }
+    },
+    {
+      "id": "3abf887f-91ce-4cfd-bdd7-e8148d6f2a9b",
+      "name": "⚙️ Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        290,
+        390
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7607741e-ede5-4511-aa8d-9e16566b0708",
+              "name": "mcp_url",
+              "value": "https://YOUR-MAGENTO-STORE/index.php/mcp/index/index",
+              "type": "string"
+            },
+            {
+              "id": "850ead01-f516-47a4-a447-acbda144b7b9",
+              "name": "store_name",
+              "value": "My Magento Store",
+              "type": "string"
+            },
+            {
+              "id": "e81a5b37-1903-492f-b36b-d319b72a6e2a",
+              "name": "lookback_days",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "0f0354e8-f6ee-4eaf-a066-40cc328a1741",
+              "name": "high_value_multiple",
+              "value": 3,
+              "type": "number"
+            },
+            {
+              "id": "d33fd9ba-418a-44ee-813b-b79d38c5046c",
+              "name": "sla_min_value",
+              "value": 300,
+              "type": "number"
+            },
+            {
+              "id": "abce78f2-1a39-4d27-919b-6495b24de22a",
+              "name": "sla_hours",
+              "value": 48,
+              "type": "number"
+            },
+            {
+              "id": "b330df26-b8dd-40f3-8e9c-ee3df3257e51",
+              "name": "enable_jira",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "6ab0394a-5ff3-40bf-a755-d0d90ee8f68e",
+              "name": "jira_base",
+              "value": "https://YOUR-COMPANY.atlassian.net",
+              "type": "string"
+            },
+            {
+              "id": "709ae1f4-4e8c-428e-bdbf-e70427e199c7",
+              "name": "jira_project",
+              "value": "OPS",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "74633a81-0ad2-4ce2-a275-676ad1b4f6ad",
+      "name": "📊 MCP · admin_get_analytics (30d AOV)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        580,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_get_analytics', arguments: {} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "6fb6f1aa-5b53-49f4-8fa6-6ea4e7489208",
+      "name": "🕒 MCP · search_orders (pending)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        840,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_search_orders', arguments: {status: 'pending', page_size: 200} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "871f5c04-891f-4a80-9fb8-ce6e055b2367",
+      "name": "⚙️ MCP · search_orders (processing)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1100,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_search_orders', arguments: {status: 'processing', page_size: 200} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "f4c8940e-616e-4d81-a76c-fa49f373c413",
+      "name": "🧮 Select Open Orders (lookback)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const parse = (r) => { if (!r || r.error || r?.result?.isError) return null; const t = r?.result?.content?.[0]?.text; try { return r?.result?.structuredContent ?? (t ? JSON.parse(t) : null); } catch (e) { return null; } };\n\nconst cfg = $('⚙️ Config').first().json;\n// Keep the reason when an MCP call fails, so the report can say so instead of showing an all-clear.\nconst errOf = (r) => { if (!r) return 'no response'; const e = r.error || (r?.result?.isError ? (r.result.content?.[0]?.text || 'tool error') : null); if (!e) return null;\n  const m = typeof e === 'string' ? e : (e.message || JSON.stringify(e)); const inner = m.match(/message\\\\*\"\\s*:\\s*\\\\*\"([^\"\\\\]+)/); return (inner ? inner[1] : m).slice(0, 200); };\nconst errors = { analytics: errOf($('📊 MCP · admin_get_analytics (30d AOV)').first().json), pending: errOf($('🕒 MCP · search_orders (pending)').first().json), processing: errOf($('⚙️ MCP · search_orders (processing)').first().json) };\nconst a = parse($('📊 MCP · admin_get_analytics (30d AOV)').first().json) || {}, p = parse($('🕒 MCP · search_orders (pending)').first().json) || {}, q = parse($('⚙️ MCP · search_orders (processing)').first().json) || {};\nconst now = Date.now();\nconst all = [...(p.orders || []), ...(q.orders || [])].map(o => ({ ...o, age_h: Math.round((now - Date.parse(String(o.created_at).replace(' ', 'T') + 'Z')) / 36e5) }));\nconst open = all.filter(o => o.age_h <= cfg.lookback_days * 24);\nconst baseline = { aov_30d: Number(a.average_order_value || 0), orders_30d: Number(a.total_orders || 0), revenue_30d: Number(a.total_revenue || 0) };\nconst meta = { total_open: all.length, in_window: open.length, stale_excluded: all.length - open.length, baseline, mcp_ok: { analytics: !!a.average_order_value, pending: !!p.orders, processing: !!q.orders }, errors };\nreturn open.length ? open.map(o => ({ json: { increment_id: o.increment_id, meta } })) : [{ json: { increment_id: null, meta } }];\n"
+      }
+    },
+    {
+      "id": "c7b06cca-e597-40cf-b94d-d1468268b252",
+      "name": "📦 MCP · admin_get_order (each)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1680,
+        390
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.mcp_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({jsonrpc:'2.0', id: Date.now(), method:'tools/call', params:{ name:'admin_get_order', arguments: {increment_id: $json.increment_id} } }) }}",
+        "options": {
+          "timeout": 45000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      }
+    },
+    {
+      "id": "2bca0c4f-bb22-40a0-bdad-96ccec9ad6a2",
+      "name": "🧮 Score Fraud Signals",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1960,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const parse = (r) => { if (!r || r.error || r?.result?.isError) return null; const t = r?.result?.content?.[0]?.text; try { return r?.result?.structuredContent ?? (t ? JSON.parse(t) : null); } catch (e) { return null; } };\n\nconst cfg = $('⚙️ Config').first().json;\nconst meta = $('🧮 Select Open Orders (lookback)').first().json.meta;\nconst REG = {\"1\":\"AL\",\"2\":\"AK\",\"3\":\"AS\",\"4\":\"AZ\",\"5\":\"AR\",\"6\":\"AE\",\"7\":\"AA\",\"8\":\"AE\",\"9\":\"AE\",\"10\":\"AE\",\"11\":\"AP\",\"12\":\"CA\",\"13\":\"CO\",\"14\":\"CT\",\"15\":\"DE\",\"16\":\"DC\",\"17\":\"FM\",\"18\":\"FL\",\"19\":\"GA\",\"20\":\"GU\",\"21\":\"HI\",\"22\":\"ID\",\"23\":\"IL\",\"24\":\"IN\",\"25\":\"IA\",\"26\":\"KS\",\"27\":\"KY\",\"28\":\"LA\",\"29\":\"ME\",\"30\":\"MH\",\"31\":\"MD\",\"32\":\"MA\",\"33\":\"MI\",\"34\":\"MN\",\"35\":\"MS\",\"36\":\"MO\",\"37\":\"MT\",\"38\":\"NE\",\"39\":\"NV\",\"40\":\"NH\",\"41\":\"NJ\",\"42\":\"NM\",\"43\":\"NY\",\"44\":\"NC\",\"45\":\"ND\",\"46\":\"MP\",\"47\":\"OH\",\"48\":\"OK\",\"49\":\"OR\",\"50\":\"PW\",\"51\":\"PA\",\"52\":\"PR\",\"53\":\"RI\",\"54\":\"SC\",\"55\":\"SD\",\"56\":\"TN\",\"57\":\"TX\",\"58\":\"UT\",\"59\":\"VT\",\"60\":\"VI\",\"61\":\"VA\",\"62\":\"WA\",\"63\":\"WV\",\"64\":\"WI\",\"65\":\"WY\"};\n// No AOV baseline (analytics call failed) => skip value-vs-AOV signals instead of comparing against $1.\nconst aovOk = meta.baseline.aov_30d > 0;\nconst aov = aovOk ? meta.baseline.aov_30d : Infinity;\nconst DISPOSABLE = /@(mailinator|guerrillamail|yopmail|10minutemail|tempmail|trashmail|sharklasers|getnada|dispostable)\\./i;\nconst money = n => '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });\nconst orders = $input.all().map(i => parse(i.json)).filter(o => o && o.increment_id);\nconst now = Date.now();\nconst ts = o => Date.parse(String(o.created_at).replace(' ', 'T') + 'Z');\nconst out = orders.map(o => {\n  const sig = []; let score = 0; const addS = (pts, code, text) => { score += pts; sig.push({ code, pts, text }); };\n  const total = Number(o.grand_total || 0), guest = o.customer_id === null || o.customer_id === undefined;\n  const b = o.billing_address || {}, s = o.shipping_address || {};\n  const items = (o.items || []).map(i => ({ sku: i.sku, name: i.name, qty: Number(i.qty_ordered || 0), price: Number(i.price || 0) }));\n  const mult = aovOk ? Math.round(total / aov * 10) / 10 : null;\n  if (total >= aov * cfg.high_value_multiple) addS(25, 'high_value', `${money(total)} is ${mult}x the 30-day AOV (${money(aov)})`);\n  if (guest && total >= aov * 2) addS(10, 'guest_high_value', 'Guest checkout (no account history) on a high-value order');\n  if (b.region_id && s.region_id && b.region_id !== s.region_id) addS(20, 'address_mismatch', `Billing state ${REG[b.region_id] || b.region_id} differs from shipping state ${REG[s.region_id] || s.region_id}`);\n  const bp = String(b.telephone || '').slice(-4), sp = String(s.telephone || '').slice(-4);\n  if (bp && sp && bp !== sp) addS(10, 'phone_mismatch', `Billing and shipping phone numbers differ (…${bp} vs …${sp})`);\n  if ((b.firstname || '')[0] && (s.firstname || '')[0] && (b.firstname[0] !== s.firstname[0] || (b.lastname || '')[0] !== (s.lastname || '')[0])) addS(10, 'recipient_mismatch', 'Shipping recipient name differs from the billing name');\n  const bulk = items.filter(i => i.qty >= 5);\n  if (bulk.length) addS(15, 'bulk_quantity', 'Unusual quantity: ' + bulk.map(i => `${i.qty} x ${i.name}`).join(', ') + ' (reseller / card-testing pattern)');\n  if (DISPOSABLE.test(String(o.customer_email || ''))) addS(15, 'disposable_email', 'Disposable email domain (' + String(o.customer_email).split('@')[1] + ')');\n  const fp = x => String(x.customer_email || '') + '|' + String((x.billing_address || {}).telephone || '').slice(-4);\n  const twins = orders.filter(x => x.increment_id !== o.increment_id && fp(x) === fp(o) && Math.abs(ts(x) - ts(o)) <= 24 * 36e5);\n  if (twins.length) {\n    const mins = Math.round(Math.min(...twins.map(x => Math.abs(ts(x) - ts(o)))) / 6e4);\n    addS(20, 'velocity', `${twins.length + 1} orders from the same customer (email + phone) within ${mins} min (${twins.map(x => x.increment_id).join(', ')})`);\n    const ships = new Set([s.region_id, ...twins.map(x => (x.shipping_address || {}).region_id)]);\n    if (ships.size > 1) addS(10, 'multi_destination', `Those orders ship to ${ships.size} different states`);\n  }\n  const age_h = Math.round((now - ts(o)) / 36e5);\n  // Unpaid orders (pending / pending_payment / state new) are a payment problem, not a late shipment: never ship them.\n  const unpaid = String(o.state || '') === 'new' || /^pending/.test(String(o.status || ''));\n  const days = Math.round(age_h / 24 * 10) / 10;\n  const sla = total >= cfg.sla_min_value && age_h >= cfg.sla_hours ? (unpaid ? `Payment not received after ${days} days. Do not ship until payment is confirmed.` : `Unshipped for ${days} days (SLA ${cfg.sla_hours}h)`) : null;\n  const band = score >= 70 ? 'high' : score >= 40 ? 'medium' : 'low';\n  return { order: o.increment_id, status: o.status, created_at: o.created_at, age_h, total, aov_multiple: mult, guest,\n           email_masked: o.customer_email, items, signals: sig, risk_score: Math.min(100, score), risk_band: band, sla_breach: sla, unpaid };\n});\nconst flagged = out.filter(o => o.risk_score >= 40 || o.sla_breach).sort((a, b) => b.risk_score - a.risk_score || b.total - a.total);\nconst enrich_failed = meta.in_window > 0 ? meta.in_window - orders.length : 0;\nreturn [{ json: { enrich_failed, aov_ok: aovOk, screened: out.length, flagged_count: flagged.length, cleared: out.filter(o => !(o.risk_score >= 40 || o.sla_breach)).map(o => ({ order: o.order, total: o.total, risk_score: o.risk_score })), flagged, meta } }];\n"
+      }
+    },
+    {
+      "id": "32ef1c07-f88a-421f-9469-d4e4707375dd",
+      "name": "❓ Anything Flagged?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2220,
+        390
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "0320ae28-11f2-4c4e-9646-8caf3f978a1b",
+              "leftValue": "={{ $json.flagged_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "afa02117-1984-453f-a3d5-a4cd440e33f0",
+      "name": "🤖 AI Fraud Analyst",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        2520,
+        390
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ 'Store 30-day AOV: $' + $json.meta.baseline.aov_30d + '. Flagged orders:\\n' + JSON.stringify($json.flagged.map(o => ({ order: o.order, status: o.status, total: o.total, aov_multiple: o.aov_multiple, guest: o.guest, payment_received: !o.unpaid, age_hours: o.age_h, items: o.items, rule_score: o.risk_score, signals: o.signals.map(s => s.text), sla_breach: o.sla_breach }))) }}",
+        "options": {
+          "systemMessage": "You are a senior e-commerce fraud & risk analyst for a Magento store. You receive open orders that a rules engine flagged, with the exact signals that fired, the order value versus the store's 30-day average order value, items, and whether the order is past its shipping SLA. Customer PII is masked on purpose; do not ask for it.\nFor EACH order decide one verdict:\n- HOLD: strong combined fraud evidence (e.g. mismatched billing/shipping plus velocity or bulk quantity). Do not ship until verified.\n- REVIEW: some risk signals; a human should verify before shipping.\n- EXPEDITE: no meaningful fraud signal but the order is late (SLA breach); it is a fulfilment problem, not fraud.\n- APPROVE: signals are weak or explainable; safe to ship.\nPAYMENT RULE: if payment_received is false the order is unpaid. Never answer EXPEDITE or APPROVE for it, and never tell the owner to ship it. Use HOLD if fraud signals are strong, otherwise REVIEW, with a next step like 'Confirm payment in the gateway; chase the customer or cancel to release stock'.\nWeigh signals together, not one at a time: a single mismatch on its own is usually explainable (gifts, offices). Explain your reasoning in plain English a store owner understands, and give ONE concrete next step (e.g. 'Call the billing phone number and confirm the shipping address', 'Check AVS/CVV result in the payment gateway', 'Ship today and apologise for the delay').\nRespond with ONLY a raw JSON array, no markdown fences, no commentary: [{\"order\":string,\"verdict\":\"HOLD\"|\"REVIEW\"|\"EXPEDITE\"|\"APPROVE\",\"confidence\":\"high\"|\"medium\"|\"low\",\"reasoning\":string(<=2 sentences),\"next_step\":string}]"
+        }
+      }
+    },
+    {
+      "id": "66bae298-d14b-4825-ac03-7ee1fff25fd1",
+      "name": "🧠 AI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        2520,
+        640
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 8192,
+          "temperature": 0.1,
+          "timeout": 150000
+        }
+      }
+    },
+    {
+      "id": "b410c1ab-811e-4f39-af98-bbb334634ea5",
+      "name": "🧮 Merge AI Verdicts (+ guardrails)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2880,
+        390
+      ],
+      "parameters": {
+        "jsCode": "\nconst S = $('🧮 Score Fraud Signals').first().json;\nconst raw = String($input.first().json.output ?? $input.first().json.text ?? '').replace(/<think>[\\s\\S]*?<\\/think>/gi, '').replace(/```(?:json)?/gi, '').trim();\nlet ai = null, why = '';\ntry { const s = raw.indexOf('['), e = raw.lastIndexOf(']');\n  if (s >= 0 && e > s) { try { ai = JSON.parse(raw.slice(s, e + 1)); } catch (x) { ai = null; } }\n  if (!ai) { const objs = (raw.match(/\\{[^{}]*\\}/g) || []).map(t => { try { return JSON.parse(t); } catch (x) { return null; } }).filter(o => o && o.order && o.verdict); if (objs.length) ai = objs; }\n  if (!ai) throw new Error(raw ? 'no JSON array in model output' : String($input.first().json.error?.message || $input.first().json.error || 'model returned nothing').slice(0, 120)); }\ncatch (err) { why = String(err.message || err).slice(0, 140); }\nconst V = ['HOLD', 'REVIEW', 'EXPEDITE', 'APPROVE'];\nconst ruleVerdict = o => o.risk_score >= 70 ? 'HOLD' : o.risk_score >= 40 ? 'REVIEW' : o.unpaid ? 'REVIEW' : o.sla_breach ? 'EXPEDITE' : 'APPROVE';\nconst PAY_STEP = 'Do not ship: payment has not been received. Confirm payment in the gateway, then chase the customer or cancel to release stock.';\nconst rows = S.flagged.map(o => {\n  const a = Array.isArray(ai) ? ai.find(x => String(x.order) === String(o.order)) : null;\n  let verdict = a && V.includes(String(a.verdict).toUpperCase()) ? String(a.verdict).toUpperCase() : ruleVerdict(o);\n  let guard = '';\n  // Guardrail: the model may not wave through an order the rules score as high risk.\n  if (a && o.risk_score >= 70 && (verdict === 'APPROVE' || verdict === 'EXPEDITE')) { guard = `AI said ${verdict}; raised to REVIEW because the rule score is ${o.risk_score}.`; verdict = 'REVIEW'; }\n  // Guardrail: never ship an unpaid order, whatever the model says.\n  let payFix = false;\n  if (o.unpaid && (verdict === 'APPROVE' || verdict === 'EXPEDITE')) { guard = (guard ? guard + ' ' : '') + (a ? `AI said ${verdict}; changed to REVIEW because payment has not been received.` : 'Unpaid order: not approved for shipping.'); verdict = 'REVIEW'; payFix = true; }\n  return { ...o, verdict, confidence: a ? String(a.confidence || 'medium') : 'rules', reasoning: a ? String(a.reasoning || '') : 'Rules-based verdict (AI unavailable): ' + o.signals.map(s => s.text).join('; '),\n           next_step: payFix || (o.unpaid && !a && verdict !== 'HOLD') ? PAY_STEP : a ? String(a.next_step || '') : (verdict === 'HOLD' ? 'Hold the order and verify the customer before shipping.' : verdict === 'REVIEW' ? 'Verify the address and payment result before shipping.' : verdict === 'EXPEDITE' ? 'Ship today and update the customer.' : 'Ship normally.'),\n           decided_by: a ? 'AI' : 'rules fallback', guardrail: guard };\n});\nconst order = { HOLD: 0, REVIEW: 1, EXPEDITE: 2, APPROVE: 3 };\nrows.sort((x, y) => order[x.verdict] - order[y.verdict] || y.risk_score - x.risk_score);\nconst to_ticket = rows.filter(r => r.verdict === 'HOLD' || r.verdict === 'REVIEW');\nreturn [{ json: { rows, to_ticket, ai_mode: ai ? 'AI' : 'rules fallback', ai_error: why } }];\n"
+      }
+    },
+    {
+      "id": "e7b2c47f-81ed-45da-bb30-68679c2e897c",
+      "name": "❓ Jira Enabled & Orders to Ticket?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3160,
+        390
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "3242ccbb-6453-4219-8575-e16940884696",
+              "leftValue": "={{ $('⚙️ Config').first().json.enable_jira && $json.to_ticket.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "88a28b5a-52ac-4823-ac93-2c7ee774070d",
+      "name": "✂️ Split Ticket Orders",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        3420,
+        300
+      ],
+      "parameters": {
+        "fieldToSplitOut": "to_ticket",
+        "options": {}
+      }
+    },
+    {
+      "id": "32ca05d0-50ec-42e3-aa24-021f69c72dc0",
+      "name": "🎫 Jira · Create Task",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        3680,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.jira_base }}/rest/api/3/issue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const o = $json; const p = (l,t) => ({type:'paragraph',content:[{type:'text',text:l+': ',marks:[{type:'strong'}]},{type:'text',text:String(t||'-')}]}); return JSON.stringify({fields:{project:{key:$('⚙️ Config').first().json.jira_project},issuetype:{name:'Task'},summary:('🛡️ '+o.verdict+' order #'+o.order+' · $'+o.total+' · risk '+o.risk_score+'/100').slice(0,250),description:{type:'doc',version:1,content:[p('Verdict',o.verdict+' ('+o.confidence+' confidence)'),p('Why',o.reasoning),p('Next step',o.next_step),p('Signals',o.signals.map(s=>s.text).join(' | ')),{type:'rule'},{type:'paragraph',content:[{type:'text',text:'Raised by the Fraud & Order Risk AI agent (miniOrange MCP for Magento)',marks:[{type:'em'}]}]}]},labels:['ai-fraud-screen']}}); })() }}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      }
+    },
+    {
+      "id": "590ea738-3576-44b9-b0e0-7c0a578e1a9a",
+      "name": "📋 Collect Tickets",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3940,
+        300
+      ],
+      "parameters": {
+        "jsCode": "\nconst src = $('✂️ Split Ticket Orders').all().map(i => i.json);\nconst base = $('⚙️ Config').first().json.jira_base;\nreturn [{ json: { tickets: $input.all().map((it, i) => ({ order: src[i]?.order, key: it.json.key || null, url: it.json.key ? base + '/browse/' + it.json.key : null, error: it.json.key ? null : String(it.json.error?.message || it.json.message || 'failed').slice(0, 160) })) } }];\n"
+      }
+    },
+    {
+      "id": "885736de-6122-4a40-b80f-6db4064ad847",
+      "name": "🎨 HTML page for browser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4260,
+        390
+      ],
+      "parameters": {
+        "jsCode": "const S = $('🧮 Score Fraud Signals').first().json;\nlet D = { rows: [], ai_mode: 'not needed', ai_error: '' }; try { D = $('🧮 Merge AI Verdicts (+ guardrails)').first().json; } catch (e) {}\nlet tickets = []; try { tickets = $('📋 Collect Tickets').first().json.tickets || []; } catch (e) {}\nconst cfg = $('⚙️ Config').first().json;\nconst esc = s => String(s ?? '').replace(/[&<>\"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;' }[c]));\nconst money = n => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });\nconst rows = D.rows || [];\n// Data health: never present a failed read as an all-clear.\nconst M = S.meta || {}, OK = M.mcp_ok || {}, E = M.errors || {};\nconst ordersFailed = !OK.pending && !OK.processing;\nconst health = [];\nif (ordersFailed) health.push(['r', '⛔ <b>Could not read orders from Magento, so nothing was screened.</b> This is NOT an all-clear. ' + esc(E.pending || E.processing || '')]);\nelse if (!OK.pending || !OK.processing) health.push(['r', `⚠️ <b>Only ${OK.pending ? 'pending' : 'processing'} orders were screened.</b> The ${OK.pending ? 'processing' : 'pending'} orders could not be read: ` + esc((OK.pending ? E.processing : E.pending) || '')]);\nif (!ordersFailed && S.enrich_failed > 0) health.push(['r', `⚠️ <b>${S.enrich_failed} order(s) could not be loaded and were not screened.</b>`]);\nif (!ordersFailed && !OK.analytics) health.push(['a', '⚠️ Store average order value unavailable, so value-vs-AOV signals were skipped. ' + esc(E.analytics || '')]);\nconst healthHtml = health.map(([c, t]) => `<div class=\"note\" style=\"border-color:${c === 'r' ? '#7f1d1d' : '#5b4510'};background:${c === 'r' ? '#3b1215' : '#2a2108'};color:${c === 'r' ? '#fecaca' : '#fcd34d'}\">${t}</div>`).join('');\nconst cnt = v => rows.filter(r => r.verdict === v).length;\nconst atRisk = rows.filter(r => r.verdict === 'HOLD' || r.verdict === 'REVIEW').reduce((s, r) => s + r.total, 0);\nconst VC = { HOLD: ['r', '⛔ HOLD'], REVIEW: ['a', '🔍 REVIEW'], EXPEDITE: ['b', '🚚 EXPEDITE'], APPROVE: ['g', '✅ APPROVE'] };\nconst barCol = s => s >= 70 ? '#f87171' : s >= 40 ? '#fbbf24' : '#34d399';\nconst tk = r => { const t = tickets.find(x => String(x.order) === String(r.order)); return t ? (t.key ? `<a class=\"pill g\" href=\"${esc(t.url)}\" target=\"_blank\">🎫 ${esc(t.key)}</a>` : `<span class=\"pill a\" title=\"${esc(t.error)}\">Jira failed</span>`) : (cfg.enable_jira ? '' : '<span class=\"pill n\">Jira off</span>'); };\nconst cards = rows.map(r => `\n<div class=\"card v-${VC[r.verdict][0]}\">\n  <div class=\"top\"><div><div class=\"oid\">Order #${esc(r.order)} <span class=\"pill ${VC[r.verdict][0]}\">${VC[r.verdict][1]}</span> <span class=\"mut\">${esc(r.confidence)} confidence · decided by ${esc(r.decided_by)}</span></div>\n  <div class=\"mut\">${esc(r.status)} · placed ${esc(r.created_at)} UTC (${Math.round(r.age_h)}h ago) · ${r.guest ? 'guest checkout' : 'registered customer'} · ${esc(r.email_masked)}</div></div>\n  <div class=\"amt\">${money(r.total)}<small>${r.aov_multiple == null ? 'AOV unavailable' : r.aov_multiple + '× store AOV'}</small></div></div>\n  <div class=\"score\"><label>Risk score</label><div class=\"bar\"><i style=\"width:${r.risk_score}%;background:${barCol(r.risk_score)}\"></i></div><b>${r.risk_score}/100</b></div>\n  <div class=\"grid\"><div><label>Signals the rules found</label>${r.signals.length ? '<ul>' + r.signals.map(s => `<li><b>+${s.pts}</b> ${esc(s.text)}</li>`).join('') + '</ul>' : '<p class=\"mut\">No fraud signals</p>'}${r.sla_breach ? `<p class=\"sla\">⏱ ${esc(r.sla_breach)}</p>` : ''}</div>\n  <div><label>🤖 AI fraud analyst</label><p>${esc(r.reasoning)}</p><label style=\"margin-top:12px\">Next step</label><p class=\"next\">➜ ${esc(r.next_step)}</p>${r.guardrail ? `<p class=\"guard\">🛡 Guardrail: ${esc(r.guardrail)}</p>` : ''}</div></div>\n  <div class=\"items\">${r.items.map(i => `<span>${i.qty} × ${esc(i.name)}</span>`).join('')} ${tk(r)}</div>\n</div>`).join('');\nconst cleared = (S.cleared || []);\nconst now = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';\nconst html = `<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Fraud &amp; Order Risk</title><style>\n*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif;background:#0b1220;color:#e5e9f0}\n.wrap{max-width:1060px;margin:0 auto;padding:36px 22px 60px}.badge{display:inline-block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc;background:#0c2a40;border:1px solid #17496b;padding:5px 12px;border-radius:99px}\nh1{font-size:34px;margin:14px 0 6px}.sub{color:#8b98ad;margin-bottom:26px;line-height:1.5}\n.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:26px}.kpi{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:16px}.kpi b{display:block;font-size:28px;color:#fff}.kpi span{color:#8b98ad;font-size:12.5px}\n.card{background:#131c2e;border:1px solid #1f2b42;border-left:4px solid #334155;border-radius:14px;padding:18px 20px;margin-bottom:14px}.v-r{border-left-color:#f87171}.v-a{border-left-color:#fbbf24}.v-b{border-left-color:#38bdf8}.v-g{border-left-color:#34d399}\n.top{display:flex;justify-content:space-between;gap:14px}.oid{font-size:18px;font-weight:800;margin-bottom:4px}.amt{text-align:right;font-size:24px;font-weight:800;color:#fff}.amt small{display:block;font-size:12px;color:#8b98ad;font-weight:500}\n.score{display:grid;grid-template-columns:90px 1fr 70px;gap:10px;align-items:center;margin:14px 0}.bar{background:#0e1627;border-radius:6px;height:10px}.bar i{display:block;height:10px;border-radius:6px}.score b{text-align:right}\n.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid>div{background:#0e1627;border-radius:10px;padding:14px}\nlabel{display:block;color:#6b7a92;font-size:11px;text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}p{margin:0;line-height:1.5;color:#d3dbe8;font-size:14px}ul{margin:0;padding-left:18px;color:#d3dbe8;font-size:13.5px;line-height:1.6}ul b{color:#fbbf24}\n.next{color:#7dd3fc;font-weight:600}.sla{margin-top:10px;color:#38bdf8}.guard{margin-top:10px;color:#fbbf24;font-size:13px}.mut{color:#7b8aa3;font-size:12.5px;font-weight:400}\n.items{margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.items span{background:#0e1627;border:1px solid #1f2b42;border-radius:8px;padding:4px 9px;font-size:12.5px;color:#aeb9cb}\n.pill{display:inline-block;font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;text-decoration:none;vertical-align:middle}.g{background:#0f3a2a;color:#6ee7b7}.a{background:#3d2a08;color:#fbbf24}.n{background:#1f2937;color:#9aa7bb}.r{background:#4a1519;color:#fca5a5}.b{background:#0c2a40;color:#7dd3fc}\n.clear{background:#0f1f1a;border:1px solid #14532d;border-radius:12px;padding:14px 18px;color:#86efac;font-size:14px;margin-top:20px}.note{background:#2a2108;color:#fbbf24;border-radius:10px;padding:12px 16px;margin-bottom:18px;font-size:14px}\n.foot{margin-top:26px;color:#6b7a92;font-size:12.5px;line-height:1.8}\n@media(max-width:820px){.kpis{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.top{flex-direction:column}.amt{text-align:left}}\n</style></head><body><div class=\"wrap\">\n<span class=\"badge\">AI Agent · miniOrange MCP for Magento</span>\n<h1>Fraud &amp; Order Risk Alerts</h1>\n<div class=\"sub\">${esc(cfg.store_name)} · screened every open order from the last ${cfg.lookback_days} days before it ships · 30-day AOV ${money(S.meta.baseline.aov_30d)} · ${now}</div>\n${D.ai_mode === 'rules fallback' ? `<div class=\"note\">⚠️ <b>Rules-based fallback</b>: the AI model was unavailable, so verdicts come from the risk score only. ${esc(D.ai_error)}</div>` : ''}\n${healthHtml}\n<div class=\"kpis\"><div class=\"kpi\"><b>${S.screened}</b><span>Open orders screened</span></div><div class=\"kpi\"><b>${cnt('HOLD')}</b><span>⛔ Hold (likely fraud)</span></div>\n<div class=\"kpi\"><b>${cnt('REVIEW')}</b><span>🔍 Verify before shipping</span></div><div class=\"kpi\"><b>${cnt('EXPEDITE')}</b><span>🚚 Late, ship now</span></div><div class=\"kpi\"><b>${money(atRisk)}</b><span>Value on hold / review</span></div></div>\n${cards || (ordersFailed ? '<div class=\"note\" style=\"border-color:#7f1d1d;background:#3b1215;color:#fecaca\">⛔ No result: the screen could not run. Fix the Magento MCP connection and run it again.</div>' : health.some(h => h[0] === 'r') ? '<div class=\"clear\">No fraud signals among the orders that could be screened (see the warning above).</div>' : '<div class=\"clear\">✅ No open order shows fraud signals or SLA breaches.</div>')}\n${cleared.length ? `<div class=\"clear\">✅ <b>${cleared.length} order(s) cleared automatically</b> (risk score under 40, within SLA): ${cleared.slice(0, 12).map(c => '#' + esc(c.order)).join(', ')}${cleared.length > 12 ? '…' : ''}</div>` : ''}\n<div class=\"foot\">No customer is contacted and no order is changed automatically: holding or cancelling stays a human decision. Customer data is masked by the MCP privacy policy, so the AI reasons on signals, not personal data.<br>\n${S.meta.stale_excluded} open order(s) older than ${cfg.lookback_days} days were skipped (cleanup, not fraud). Verdicts by the AI model · rules + guardrails in n8n · data via miniOrange MCP Server for Magento</div>\n</div></body></html>`;\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'report.html', 'text/html');\nreturn [{ json: { ok: !ordersFailed, page: 'report.html (open in browser)', screened: S.screened, hold: cnt('HOLD'), review: cnt('REVIEW'), expedite: cnt('EXPEDITE'), ai_mode: D.ai_mode }, binary: { data: bin } }];\n"
+      }
+    },
+    {
+      "id": "d511eb8b-940f-422a-a9c2-f1886afe437d",
+      "name": "🖥️ Show Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4520,
+        390
+      ],
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "responseCode": "={{ $json.ok === false ? 502 : 200 }}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# 🛡️ Magento fraud & order risk screening\n\n### How it works\n1. Loads every open order (pending + processing) from your Magento store through the miniOrange MCP Server, plus your 30-day average order value.\n2. Pulls full order detail and scores explainable fraud signals in code: high value vs your AOV, billing/shipping mismatch, bulk quantities, disposable emails, rapid repeat orders from one customer, plus unpaid and SLA status.\n3. Only flagged orders go to an AI fraud analyst, which returns **HOLD / REVIEW / APPROVE / EXPEDITE** with reasons.\n4. Guardrails override the AI: an unpaid order is never approved or expedited, and if the AI fails the rule verdict is used.\n5. Optionally opens a Jira task per HOLD/REVIEW order and shows an HTML report in the browser.\n\n### Setup\n1. Install **miniOrange MCP Server for Magento** on your store and create an MCP integration token for an agent allowed to call the tools listed in the README.\n2. Create a **Header Auth** credential: name `Authorization`, value `Bearer <your MCP token>`. Select it in every `MCP ·` node.\n3. Create an **OpenAI** credential (or any OpenAI-compatible endpoint) and select it in the AI chat model node(s).\n4. Open **⚙️ Config** and replace the placeholders (`mcp_url`, `store_name`, …).\n5. Webhook trigger uses **Basic Auth**: create a Basic Auth credential so only your team can open the report.\n6. Optional: set `enable_jira` = true and create a Jira **Basic Auth** credential (email + API token).\n\n### Customization\nTune `lookback_days`, `high_value_multiple`, `sla_hours` and `sla_min_value` in Config. Read-only: the workflow never changes orders.",
+        "height": 760,
+        "width": 600,
+        "color": 1
+      },
+      "id": "929417d7-eed3-4988-b9df-7822cc77d396",
+      "name": "Note f468538a",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Trigger & settings\nRun manually or open the webhook URL in a browser. All settings live in Config.",
+        "height": 430,
+        "width": 550,
+        "color": 7
+      },
+      "id": "553ddc04-06a8-4789-b7fc-39fa38a2e567",
+      "name": "Note 912d44f0",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Collect open orders\n30-day AOV baseline plus all pending and processing orders inside the lookback window.",
+        "height": 250,
+        "width": 1100,
+        "color": 7
+      },
+      "id": "aa004f2f-0121-4dcf-abd1-93a3bd0ceeff",
+      "name": "Note 38ae6b24",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        540,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Enrich & score\nFull order detail per order, then an explainable rule score. Unpaid orders are flagged and never cleared to ship.",
+        "height": 250,
+        "width": 540,
+        "color": 7
+      },
+      "id": "4eab98a7-ca1a-4342-947b-d0cfeac4f0e9",
+      "name": "Note b37a23d5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1640,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI fraud analyst\nOnly flagged orders reach the AI. Guardrails override unsafe verdicts; rules are the fallback.",
+        "height": 500,
+        "width": 920,
+        "color": 7
+      },
+      "id": "ba63fdc9-80d6-4dee-8718-8c2ca1b7cf08",
+      "name": "Note 26bdcdf5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2180,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Jira tasks (optional)\nOne task per HOLD or REVIEW order when enable_jira is true.",
+        "height": 340,
+        "width": 1040,
+        "color": 7
+      },
+      "id": "245f03ce-feaf-4b4e-9ea0-5f134cad293f",
+      "name": "Note 57c8d9c5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3120,
+        170
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Report\nHTML report. Returns HTTP 502 when store data could not be loaded, so it is never a false all-clear.",
+        "height": 250,
+        "width": 520,
+        "color": 7
+      },
+      "id": "5dc3add1-0237-48c1-87c7-93e4c3766a28",
+      "name": "Note fab2773c",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        4220,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Fill in Config first\nSet mcp_url to your store. Put the MCP token in a Header Auth credential, never in Config.",
+        "height": 190,
+        "width": 300,
+        "color": 3
+      },
+      "id": "a63e47c0-abcf-45f7-ad0e-87d048c5fb57",
+      "name": "Note 64c8f032",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        230,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "▶️ Run Fraud Screen (Manual)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Run Fraud Screen (Webhook)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Config": {
+      "main": [
+        [
+          {
+            "node": "📊 MCP · admin_get_analytics (30d AOV)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📊 MCP · admin_get_analytics (30d AOV)": {
+      "main": [
+        [
+          {
+            "node": "🕒 MCP · search_orders (pending)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🕒 MCP · search_orders (pending)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ MCP · search_orders (processing)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ MCP · search_orders (processing)": {
+      "main": [
+        [
+          {
+            "node": "🧮 Select Open Orders (lookback)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Select Open Orders (lookback)": {
+      "main": [
+        [
+          {
+            "node": "📦 MCP · admin_get_order (each)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 MCP · admin_get_order (each)": {
+      "main": [
+        [
+          {
+            "node": "🧮 Score Fraud Signals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Score Fraud Signals": {
+      "main": [
+        [
+          {
+            "node": "❓ Anything Flagged?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Anything Flagged?": {
+      "main": [
+        [
+          {
+            "node": "🤖 AI Fraud Analyst",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 AI Fraud Analyst": {
+      "main": [
+        [
+          {
+            "node": "🧮 Merge AI Verdicts (+ guardrails)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Merge AI Verdicts (+ guardrails)": {
+      "main": [
+        [
+          {
+            "node": "❓ Jira Enabled & Orders to Ticket?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Jira Enabled & Orders to Ticket?": {
+      "main": [
+        [
+          {
+            "node": "✂️ Split Ticket Orders",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ Split Ticket Orders": {
+      "main": [
+        [
+          {
+            "node": "🎫 Jira · Create Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Collect Tickets": {
+      "main": [
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎨 HTML page for browser": {
+      "main": [
+        [
+          {
+            "node": "🖥️ Show Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 AI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "🤖 AI Fraud Analyst",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Jira · Create Task": {
+      "main": [
+        [
+          {
+            "node": "📋 Collect Tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

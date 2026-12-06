@@ -1,0 +1,1019 @@
+{
+  "name": "Magento error log triage with AI, Slack and Jira",
+  "nodes": [
+    {
+      "id": "14d45486-2d86-425f-b883-282a61ed3683",
+      "name": "▶️ Run Triage (Manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        240
+      ],
+      "parameters": {}
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "da3e3661-9bed-4a3f-8269-7f3a16442d7c",
+      "name": "⏰ Every 10 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "id": "5854e878-ab83-4bfe-b7f9-286f8b9870eb",
+      "name": "🌐 Run Triage (Webhook)",
+      "webhookId": "d5d94233-8bb5-41bd-a1c6-1046008be778",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        560
+      ],
+      "parameters": {
+        "path": "magento-error-triage",
+        "responseMode": "responseNode",
+        "options": {},
+        "authentication": "basicAuth"
+      }
+    },
+    {
+      "id": "e23d3ab3-1707-4f47-b413-b43218a5e09f",
+      "name": "⚙️ Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        272,
+        400
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "670cb047-d6a1-41f4-8906-38d67dc3bf88",
+              "name": "store_name",
+              "value": "My Magento Store",
+              "type": "string"
+            },
+            {
+              "id": "e1414d8f-ed80-465c-a375-21ba91f78dbf",
+              "name": "log_files",
+              "value": "/magento-logs/exception.log,/magento-logs/system.log",
+              "type": "string"
+            },
+            {
+              "id": "ac01fb09-ebfb-4ca0-b155-b3c26419b2a8",
+              "name": "demo_log_path",
+              "value": "/demo-logs/exception.log",
+              "type": "string"
+            },
+            {
+              "id": "29177930-fbdd-4ac1-a2e2-8b3cf1d54c98",
+              "name": "report_url",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "5396aefc-808b-457e-a6a4-05e13cb18772",
+              "name": "bootstrap_hours",
+              "value": 24,
+              "type": "number"
+            },
+            {
+              "id": "76ce35d4-6fe8-4cd0-a6b9-39bd0da7c3b5",
+              "name": "max_mb_per_file",
+              "value": 30,
+              "type": "number"
+            },
+            {
+              "id": "3f715512-2f2d-4c6b-8359-6ade6d57b72a",
+              "name": "spike_min_count",
+              "value": 20,
+              "type": "number"
+            },
+            {
+              "id": "22a1ffb3-9bcb-49c4-b497-e4a3180c4c7b",
+              "name": "spike_factor",
+              "value": 5,
+              "type": "number"
+            },
+            {
+              "id": "8a10745a-574c-4192-91f6-11dfd8a2323f",
+              "name": "max_ai_per_run",
+              "value": 6,
+              "type": "number"
+            },
+            {
+              "id": "927e81ce-c2a0-46b8-96f4-575a4dfba024",
+              "name": "alert_cooldown_hours",
+              "value": 6,
+              "type": "number"
+            },
+            {
+              "id": "338879be-8470-4e6f-9212-91b5d495b007",
+              "name": "slack_webhook_url",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "873bbccc-4f2a-479e-a203-413caf1cea11",
+              "name": "enable_jira",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "7fe327e7-8bb2-4be4-a90b-66bba26b0ffd",
+              "name": "jira_base",
+              "value": "https://YOUR-COMPANY.atlassian.net",
+              "type": "string"
+            },
+            {
+              "id": "43bbd5b1-68cd-4be2-a748-47a83a9efaea",
+              "name": "jira_project",
+              "value": "OPS",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decide how this run behaves and which log files to read.\n//  live    = scheduled run: reads only NEW log lines since the last run, remembers what it saw, sends alerts / tickets.\n//  preview = webhook or editor run: same scan, but read-only (no memory update, no alerts). Safe for anyone to open.\n//  demo    = ?source=demo: reads the canned demo log, read-only, for presentations.\nconst cfg = $('⚙️ Config').first().json;\nlet via = 'editor', q = {};\ntry { $('⏰ Every 10 min').first(); via = 'schedule'; } catch (e) {}\ntry { q = $('🌐 Run Triage (Webhook)').first().json.query || {}; via = 'webhook'; } catch (e) {}\nconst demo = String(q.source || '').toLowerCase() === 'demo';\nconst production = $execution.mode === 'production';\nconst mode = demo ? 'demo' : (via === 'schedule' && production) ? 'live' : 'preview';\nconst files = demo ? [cfg.demo_log_path] : String(cfg.log_files).split(',').map(s => s.trim()).filter(Boolean);\nreturn files.map(path => ({ json: { path, mode, via, production } }));\n"
+      },
+      "id": "fca85f41-f47c-4c04-abfa-1ab79e1b4721",
+      "name": "🎛️ Resolve Run Mode",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        400
+      ]
+    },
+    {
+      "id": "7a683b44-c989-41d2-bff7-92bd4e6e7b89",
+      "name": "📄 Read Magento Logs",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        784,
+        400
+      ],
+      "parameters": {
+        "fileSelector": "={{ $json.path }}",
+        "options": {}
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Read only the new part of each log, group errors by fingerprint, and classify each fingerprint as NEW / SPIKE / ONGOING.\n// State (live runs only) lives in workflow static data; this node never writes it - \"🧮 Merge Diagnosis & Plan\" does.\nconst cfg = $('⚙️ Config').first().json;\nconst runs = $('🎛️ Resolve Run Mode').all().map(i => i.json);\nconst mode = runs[0].mode, live = mode === 'live';\nconst st = $getWorkflowStaticData('global');\nconst S = { cursors: st.cursors || {}, fps: st.fps || {}, last_live_at: st.last_live_at || null };\nconst now = Date.now();\nconst LEVELS = { EMERGENCY: 1, ALERT: 1, CRITICAL: 2, ERROR: 3 };\nconst notes = [], files = [];\nconst hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };\nconst tsOf = t => Date.parse(t.includes('T') ? t : t.replace(' ', 'T') + 'Z');\nconst maskEmail = s => s.replace(/([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})/g, '$1***@$2');\nconst groups = new Map();\nlet errLines = 0, bytesRead = 0, oldestTs = null, newestTs = null;\nconst bootstrap = live && !S.last_live_at;\nconst sinceTs = mode === 'demo' ? 0 : S.last_live_at ? null : now - (Number(cfg.bootstrap_hours) || 24) * 36e5;\n\nfor (let i = 0; i < runs.length; i++) {\n  const path = runs[i].path, item = $input.all()[i];\n  const f = { path, ok: false, bytes_read: 0, note: '' };\n  files.push(f);\n  if (!item || item.json?.error || !item.binary?.data) { f.note = 'could not read: ' + String(item?.json?.error?.message || item?.json?.error || 'no data').slice(0, 160); continue; }\n  let buf;\n  try { buf = await this.helpers.getBinaryDataBuffer(i, 'data'); } catch (e) { f.note = 'could not read: ' + String(e.message || e).slice(0, 160); continue; }\n  f.ok = true; f.size = buf.length;\n  const head = hash(buf.subarray(0, 300).toString('utf8'));\n  const cur = mode === 'demo' ? null : S.cursors[path];\n  let start = 0;\n  if (cur && cur.head === head && cur.offset <= buf.length) start = cur.offset;\n  else if (cur) { f.note = 'log was rotated since the last scan; lines written just before rotation are in the rotated file and were not re-read'; }\n  const maxB = (Number(cfg.max_mb_per_file) || 30) * 1048576;\n  if (buf.length - start > maxB) { f.note = `only the newest ${cfg.max_mb_per_file} MB were scanned (${Math.round((buf.length - start) / 1048576)} MB new)`; start = buf.length - maxB; }\n  const text = buf.subarray(start).toString('utf8');\n  f.bytes_read = buf.length - start; bytesRead += f.bytes_read;\n  f.new_cursor = { head, offset: buf.length };\n  for (const line of text.split('\\n')) {\n    const m = line.match(/^\\[([^\\]]+)\\]\\s+([\\w.-]+)\\.(EMERGENCY|ALERT|CRITICAL|ERROR):\\s*(.*)$/);\n    if (!m) continue;\n    const ts = tsOf(m[1]);\n    if (sinceTs !== null && isFinite(ts) && ts < sinceTs) continue;\n    errLines++;\n    if (isFinite(ts)) { oldestTs = Math.min(oldestTs ?? ts, ts); newestTs = Math.max(newestTs ?? ts, ts); }\n    const msg = m[4];\n    const head2 = msg.replace(/\\s*\\{\"exception\".*$/, '').replace(/\\s+(\\{.*\\}|\\[\\])\\s*(\\{.*\\}|\\[\\])?\\s*$/, '').trim() || msg.slice(0, 200);\n    const norm = head2.toLowerCase().replace(/[a-z0-9._%+-]+@[a-z0-9.-]+/g, 'EMAIL').replace(/https?:\\/\\/\\S+/g, 'URL')\n      .replace(/\\b[0-9a-f]{8,}\\b/g, 'H').replace(/#?\\d+(\\.\\d+)?/g, 'N').replace(/\\s+/g, ' ').slice(0, 160);\n    const fp = hash(m[3] === 'ERROR' ? norm : m[3] + norm);\n    const g = groups.get(fp) || { fp, level: m[3], channel: m[2], file: path.split('/').pop(), head: maskEmail(head2).slice(0, 300), sample: maskEmail(msg).slice(0, 900), count: 0, first: m[1], last: m[1], hours: {} };\n    g.count++; g.last = m[1];\n    const hk = isFinite(ts) ? new Date(ts).toISOString().slice(0, 13) : 'unknown'; g.hours[hk] = (g.hours[hk] || 0) + 1;\n    if (LEVELS[m[3]] < LEVELS[g.level]) g.level = m[3];\n    groups.set(fp, g);\n  }\n}\nconst readable = files.filter(f => f.ok).length;\nfor (const f of files) if (f.note) notes.push({ level: f.ok ? 'warn' : 'error', text: `${f.path}: ${f.note}` });\n\n// ---- classify ----\nconst winStart = mode === 'demo' ? oldestTs : S.last_live_at ? Date.parse(S.last_live_at) : sinceTs;\nconst window_h = Math.max(1 / 60, ((now - (winStart || now)) / 36e5));\nconst out = [];\nfor (const g of groups.values()) {\n  const known = mode === 'demo' ? null : S.fps[g.fp];\n  const rate = g.count / window_h;\n  let cls = 'ONGOING';\n  if (!known) cls = 'NEW';\n  else if ((known.runs || 0) >= 3 && g.count >= (Number(cfg.spike_min_count) || 20) && rate >= (Number(cfg.spike_factor) || 5) * Math.max(known.rate || 0, 0.5)) cls = 'SPIKE';\n  out.push({ ...g, cls, rate_per_h: Math.round(rate * 10) / 10, baseline_per_h: known ? Math.round((known.rate || 0) * 10) / 10 : null,\n    diag: known?.diag || null, jira_key: known?.jira_key || null, last_alert_at: known?.last_alert_at || null, known_since: known?.first_seen || null });\n}\nconst ORDER = { NEW: 0, SPIKE: 1, ONGOING: 2 };\nout.sort((a, b) => ORDER[a.cls] - ORDER[b.cls] || LEVELS[a.level] - LEVELS[b.level] || b.count - a.count);\nconst cap = Number(cfg.max_ai_per_run) || 6;\nconst to_diagnose = out.filter(g => !g.diag).slice(0, cap);\nconst log_excerpt = to_diagnose.map(u => `${u.fp} | ${u.level} | seen ${u.count}x in this window (first ${u.first}, last ${u.last}) | file ${u.file}\\n${u.sample}`).join('\\n\\n').slice(0, 14000);\nreturn [{ json: { mode, live, bootstrap, via: runs[0].via, files, readable, file_count: files.length, notes, error_lines: errLines, bytes_read: bytesRead,\n  window: { from: winStart ? new Date(winStart).toISOString() : null, to: new Date(now).toISOString(), hours: Math.round(window_h * 100) / 100 },\n  groups: out, to_diagnose: to_diagnose.map(g => g.fp), log_excerpt, need_ai: to_diagnose.length > 0 } }];\n"
+      },
+      "id": "79afa6a0-790e-4493-8eb9-ea47d86542a7",
+      "name": "✂️ Scan New Log Lines",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        400
+      ]
+    },
+    {
+      "id": "22edca07-e66c-4b6e-aaa6-8396922e0476",
+      "name": "❓ Need AI Diagnosis?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1264,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "bcb2b44c-e9d4-4d73-9d8f-c064ae232bc9",
+              "leftValue": "={{ $json.need_ai }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "1f495b3a-c67c-4e11-91bc-f9e0121468c8",
+      "name": "🤖 AI Agent · Error Triage",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "onError": "continueRegularOutput",
+      "position": [
+        1520,
+        256
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Unique NEW error types from the Magento logs (grouped by code, with occurrence counts). The reference id is the first field of each entry:\n{{ $json.log_excerpt }}",
+        "options": {
+          "systemMessage": "You are a senior Magento 2 support engineer triaging production errors for a store owner. You receive UNIQUE errors from the Magento log, already de-duplicated, each with a reference id (the first field; copy it exactly into \"ref\"), how many times it occurred and when it was first/last seen.\nFor each error give the root cause, the module/class responsible, a severity, the customer impact in plain English, and a specific fix (commands, config paths or code areas, not generic advice).\nSeverity rubric (apply strictly):\n- P1: customers cannot browse, add to cart, pay or place orders; orders/payments/data at risk; site down; security issue. Escalate now.\n- P2: a feature is degraded but customers can still buy (search, indexers, catalog/price updates, emails, admin, integrations, cron).\n- P3: cosmetic, deprecation notices, one-off errors with no customer impact.\nA high occurrence count raises urgency within a level but does not change the level by itself. escalate_now is true only for P1. Keep every string under 30 words.\nRespond with ONLY a raw JSON array, no markdown fences, no commentary: [{\"ref\":string,\"error_summary\":string,\"root_cause\":string,\"affected_module\":string,\"severity\":\"P1\"|\"P2\"|\"P3\",\"customer_impact\":string,\"fix_recommendation\":string,\"escalate_now\":boolean}]"
+        }
+      }
+    },
+    {
+      "id": "469fc306-ceb8-41b4-8250-55fbdde93320",
+      "name": "🧠 AI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        1536,
+        480
+      ],
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "gpt-4o-mini"
+        },
+        "responsesApiEnabled": false,
+        "options": {
+          "maxTokens": 2500,
+          "temperature": 0.2,
+          "timeout": 120000
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine AI diagnosis (new error types only) with rule-based severity, update memory (live only), and plan alerts / tickets.\nconst cfg = $('⚙️ Config').first().json;\nconst R = $('✂️ Scan New Log Lines').first().json;\nconst live = R.live;\nconst now = new Date().toISOString();\n// ---- AI output (only if the AI step ran in this execution) ----\nlet ai = null, ai_error = '';\nif (R.need_ai) {\n  let raw = '';\n  try { const j = $('🤖 AI Agent · Error Triage').first().json; raw = String(j.output ?? j.text ?? ''); if (!raw && j.error) ai_error = String(j.error.message || j.error).slice(0, 140); } catch (e) { ai_error = 'AI step did not run'; }\n  raw = raw.replace(/<think>[\\s\\S]*?<\\/think>/gi, '').replace(/```(?:json)?/gi, '').trim();\n  const s = raw.indexOf('['), e = raw.lastIndexOf(']');\n  if (s >= 0 && e > s) { try { ai = JSON.parse(raw.slice(s, e + 1)); } catch (x) {} }\n  if (!ai) { const objs = (raw.match(/\\{[^{}]*\\}/g) || []).map(t => { try { return JSON.parse(t); } catch (x) { return null; } }).filter(o => o && o.error_summary); if (objs.length) ai = objs; }\n  if (!ai && !ai_error) ai_error = raw ? 'model returned no usable JSON' : 'model returned nothing';\n}\n// ---- deterministic rules: they set the floor, the AI cannot lower it ----\nconst BUY = /checkout|payment|gateway|place ?order|braintree|paypal|stripe|adyen|authorize\\.net|SQLSTATE\\[HY000\\]|server has gone away|too many connections/i;\nconst HINTS = [\n  [/plugin conflict|interceptor|overriding|di\\.xml/i, 'P1', 'Two modules intercept the same method, breaking the flow they share.', 'Review plugin sortOrder in di.xml; disable or patch the conflicting module.', 'Customers may fail to place orders.'],\n  [/indexer|reindex|REINDEX_REQUIRED/i, 'P2', 'Indexer stuck or failed (memory limit or stuck process).', 'bin/magento indexer:reset then indexer:reindex; raise memory_limit; check cron.', 'Search/category pages may show stale products.'],\n  [/sqlstate|deadlock|lock wait|mysql/i, 'P1', 'Database error or lock contention.', 'Inspect MySQL deadlock/slow logs and long transactions.', 'Pages or checkout may fail.'],\n  [/payment|gateway|braintree|paypal|stripe/i, 'P1', 'Payment provider call failed or timed out.', 'Check gateway status/credentials, timeout and retries; reconcile orders.', 'Customers cannot pay; orders are lost.'],\n  [/mail|smtp|too many emails|laminas\\\\?mail/i, 'P2', 'Transactional email delivery is failing (SMTP/provider limit).', 'Check the SMTP provider plan/limits and credentials; resend failed order emails.', 'Customers do not receive order or password emails.'],\n  [/memory|allowed memory/i, 'P2', 'PHP memory limit exceeded.', 'Raise memory_limit for CLI/FPM; find the heavy process.', 'Background jobs fail.'],\n  [/redis|cache|session/i, 'P2', 'Cache/session backend problem.', 'Check Redis connectivity and memory; flush cache.', 'Slow pages or lost carts.'],\n  [/cron|consumer|queue/i, 'P2', 'Background job or queue consumer failure.', 'Check cron_schedule errors and bin/magento queue:consumers:list.', 'Emails, indexing or exports may be delayed.'],\n];\nconst RANK = { P1: 1, P2: 2, P3: 3 };\nconst sev = x => ['P1', 'P2', 'P3'].includes(String(x).toUpperCase()) ? String(x).toUpperCase() : null;\nconst modOf = g => (g.head.match(/\\b([A-Z][a-z][A-Za-z0-9]*_[A-Z][a-z][A-Za-z0-9]*)\\b/) || [])[1] || (g.sample.match(/\\b([A-Z][A-Za-z0-9]+(?:\\\\{1,2}[A-Z][A-Za-z0-9]+){1,4})/) || [])[1] || 'unknown';\nconst st = $getWorkflowStaticData('global');\nconst fps = st.fps || {};\nconst findings = R.groups.map(g => {\n  const h = HINTS.find(x => x[0].test(g.head));\n  let diag = g.diag, fresh = false;\n  if (!diag && Array.isArray(ai)) {\n    const a = ai.find(x => String(x.ref || '').trim() === g.fp);\n    if (a) { diag = { error_summary: String(a.error_summary || g.head).slice(0, 200), root_cause: String(a.root_cause || ''), affected_module: String(a.affected_module || modOf(g)).replace(/\\\\+/g, '\\\\'),\n      ai_severity: sev(a.severity), customer_impact: String(a.customer_impact || ''), fix_recommendation: String(a.fix_recommendation || ''), by: 'AI', at: now }; fresh = true; }\n  }\n  if (!diag) diag = { error_summary: g.head.slice(0, 200), root_cause: h ? h[2] : 'Not diagnosed yet.', affected_module: modOf(g).replace(/\\\\+/g, '\\\\'), ai_severity: null,\n    customer_impact: h ? h[4] : 'Unknown', fix_recommendation: h ? h[3] : 'Review the full entry in var/log/' + g.file + '.', by: 'rules' };\n  // severity: rule floor (buy path, emergency/alert) wins over the AI; otherwise AI, else hint, else log level\n  const floor = BUY.test(g.head) || g.level === 'EMERGENCY' || g.level === 'ALERT' ? 'P1' : null;\n  let s = diag.ai_severity || (h ? h[1] : g.level === 'CRITICAL' ? 'P2' : 'P3');\n  let sev_note = '';\n  if (floor && RANK[floor] < RANK[s]) { sev_note = `Raised to ${floor}: touches checkout/payment/database${diag.ai_severity ? ' (AI said ' + diag.ai_severity + ')' : ''}.`; s = floor; }\n  // a sudden volume spike is itself an incident, even for an error that is normally harmless\n  if (g.cls === 'SPIKE' && s === 'P3') { sev_note = `Raised to P2: spike (${g.rate_per_h}/h vs usual ~${g.baseline_per_h}/h).`; s = 'P2'; }\n  return { ...g, diag, severity: s, sev_note, diagnosed_now: fresh };\n});\n// ---- memory update (live only) ----\nconst actions = [];\nconst jiraReady = !!(cfg.enable_jira && cfg.jira_email && cfg.jira_api_token && !/PASTE|YOUR_/i.test(cfg.jira_api_token));\nconst slackReady = /^https:\\/\\/hooks\\.slack\\.com\\//.test(String(cfg.slack_webhook_url || ''));\nconst notes = [...R.notes];\nif (cfg.enable_jira && !jiraReady) notes.push({ level: 'info', text: 'Jira is enabled but no API token is set in Config, so tickets are skipped.' });\nif (!slackReady) notes.push({ level: 'info', text: 'Slack alerts are off: paste a Slack incoming-webhook URL into Config → slack_webhook_url.' });\nif (R.need_ai && !ai) notes.push({ level: 'warn', text: 'AI diagnosis unavailable (' + (ai_error || 'unknown') + '); rule-based diagnosis shown. It will be retried next run.' });\nif (R.readable === 0) notes.push({ level: 'error', text: 'No log file could be read, so nothing was checked. This is NOT an all-clear.' });\nconst cooldownMs = (Number(cfg.alert_cooldown_hours) || 6) * 36e5;\nif (live) {\n  const wh = R.window.hours;\n  const seen = new Set(findings.map(f => f.fp));\n  for (const f of findings) {\n    const k = fps[f.fp] || { first_seen: now, runs: 0, rate: 0, total: 0, hours: {} };\n    k.last_seen = now; k.runs++; k.total += f.count; k.level = f.level; k.file = f.file; k.head = f.head; k.severity = f.severity;\n    k.rate = k.runs === 1 ? f.count / Math.max(wh, 1) : 0.8 * k.rate + 0.2 * (f.count / wh);\n    for (const [h, c] of Object.entries(f.hours)) k.hours[h] = (k.hours[h] || 0) + c;\n    const hk = Object.keys(k.hours).sort(); for (const h of hk.slice(0, Math.max(0, hk.length - 48))) delete k.hours[h];\n    if (f.diag.by === 'AI') k.diag = f.diag;\n    fps[f.fp] = k;\n  }\n  for (const [fp, k] of Object.entries(fps)) if (!seen.has(fp)) k.rate = 0.8 * (k.rate || 0);   // quiet this run: decay\n  const keep = Object.entries(fps).filter(([, k]) => Date.now() - Date.parse(k.last_seen) < 30 * 864e5).sort((a, b) => Date.parse(b[1].last_seen) - Date.parse(a[1].last_seen)).slice(0, 500);\n  st.fps = Object.fromEntries(keep);\n  st.cursors = st.cursors || {};\n  for (const f of R.files) if (f.ok && f.new_cursor) st.cursors[f.path] = f.new_cursor;\n  st.last_live_at = R.window.to;\n  // ---- plan actions (never on the bootstrap run, which only learns what is \"normal\") ----\n  if (!R.bootstrap) for (const f of findings) {\n    const k = st.fps[f.fp]; if (!k) continue;\n    const urgent = f.severity === 'P1' || f.severity === 'P2';\n    const cooled = !k.last_alert_at || Date.now() - Date.parse(k.last_alert_at) > cooldownMs;\n    const why = f.cls === 'NEW' ? 'New error type' : f.cls === 'SPIKE' ? `Spike: ${f.count} in ${R.window.hours}h (normally ~${f.baseline_per_h}/h)` : 'Still happening';\n    const alertIt = urgent && ((f.cls === 'NEW') || (f.cls === 'SPIKE' && cooled) || (f.severity === 'P1' && cooled));\n    if (alertIt && slackReady) actions.push({ kind: 'slack', fp: f.fp, why, severity: f.severity });\n    if (urgent && jiraReady && !k.jira_key && (f.cls === 'NEW' || f.severity === 'P1' || f.cls === 'SPIKE')) actions.push({ kind: 'jira_create', fp: f.fp, why, severity: f.severity });\n    else if (jiraReady && k.jira_key && f.cls === 'SPIKE' && cooled) actions.push({ kind: 'jira_comment', fp: f.fp, why, severity: f.severity, jira_key: k.jira_key });\n  }\n}\n// quiet P1/P2 we were tracking (no occurrences for 24h)\nconst quiet = Object.entries(st.fps || fps).filter(([fp, k]) => (k.severity === 'P1' || k.severity === 'P2') && Date.now() - Date.parse(k.last_seen) > 864e5)\n  .map(([fp, k]) => ({ fp, head: k.head, severity: k.severity, last_seen: k.last_seen, jira_key: k.jira_key || null }));\nconst ongoing24 = Object.entries(st.fps || fps).filter(([, k]) => Date.now() - Date.parse(k.last_seen) <= 864e5)\n  .map(([fp, k]) => ({ fp, head: k.head, severity: k.severity, file: k.file, count_24h: Object.entries(k.hours || {}).filter(([h]) => Date.now() - Date.parse(h + ':00:00Z') <= 864e5).reduce((s, [, c]) => s + c, 0), jira_key: k.jira_key || null, summary: k.diag?.error_summary || k.head }))\n  .sort((a, b) => RANK[a.severity] - RANK[b.severity] || b.count_24h - a.count_24h);\nconst byFp = Object.fromEntries(findings.map(f => [f.fp, f]));\nreturn [{ json: { ...R, groups: undefined, log_excerpt: undefined, findings, notes, quiet, ongoing24, ai_mode: !R.need_ai ? 'cached' : ai ? 'AI' : 'rules fallback', ai_error,\n  actions: actions.map(a => ({ ...a, f: byFp[a.fp] })), slack_ready: slackReady, jira_ready: jiraReady } }];\n"
+      },
+      "id": "dd971ae5-e71f-4dbd-acbd-3cbbd76903d8",
+      "name": "🧮 Merge Diagnosis & Plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        400
+      ]
+    },
+    {
+      "id": "5d1cca6d-4948-4982-9a7f-d078b9faa433",
+      "name": "❓ Anything to Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2080,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "afde8c60-2063-4f1e-af3d-9f494fd8ab7d",
+              "leftValue": "={{ $json.actions.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "actions",
+        "options": {}
+      },
+      "id": "5c770acb-7f48-4b3f-bc29-f8efc4af2f7f",
+      "name": "✂️ Split Actions",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        2320,
+        300
+      ]
+    },
+    {
+      "id": "d552051a-6543-4337-ad56-cf92383a51c6",
+      "name": "🔁 Loop Over Actions",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        2544,
+        300
+      ],
+      "parameters": {
+        "options": {}
+      }
+    },
+    {
+      "id": "9ccb7592-45e3-450d-a177-85f018c4d37b",
+      "name": "❓ Slack Alert?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2784,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "e745661c-9bf0-432d-9045-9d1cdbf730f5",
+              "leftValue": "={{ $json.kind === 'slack' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.slack_webhook_url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const a = $json, f = a.f, cfg = $('⚙️ Config').first().json; const icon = f.severity === 'P1' ? '🚨' : '⚠️'; return JSON.stringify({ text: icon + ' *[' + f.severity + '] ' + a.why + '* on ' + cfg.store_name + '\\n>' + f.diag.error_summary + '\\n*Customer impact:* ' + f.diag.customer_impact + '\\n*Fix:* ' + f.diag.fix_recommendation + '\\n*Seen:* ' + f.count + 'x (' + f.level + ' in ' + f.file + ', module ' + f.diag.affected_module + ')' + (f.jira_key ? '\\n*Jira:* ' + cfg.jira_base + '/browse/' + f.jira_key : '') + '\\n<' + cfg.report_url + '|Open the triage report>' }); })() }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "787724ab-4b55-4be5-aa42-4fec71fbb4e2",
+      "name": "💬 Slack · Send Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3040,
+        160
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "79d43c69-d131-4a7a-bb80-ba900faf96c6",
+      "name": "❓ New Jira Ticket?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3040,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "c22b852a-e994-49dd-9918-250fbb20949a",
+              "leftValue": "={{ $json.kind === 'jira_create' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.jira_base }}/rest/api/3/issue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ (() => { const a = $json, f = a.f, cfg = $('⚙️ Config').first().json; const p = (l, t) => ({type:'paragraph', content:[{type:'text', text: l + ': ', marks:[{type:'strong'}]},{type:'text', text: String(t || '-')}]}); return JSON.stringify({ fields: { project:{key: cfg.jira_project}, issuetype:{name:'Bug'}, summary: ('[' + f.severity + '] Magento error: ' + f.diag.error_summary).slice(0, 250), labels:['magento-error','error-triage','fp-' + f.fp], priority:{name: f.severity === 'P1' ? 'High' : 'Medium'}, description:{type:'doc', version:1, content:[ p('Why this ticket', a.why), p('Customer impact', f.diag.customer_impact), p('Root cause', f.diag.root_cause), p('Fix', f.diag.fix_recommendation), p('Module', f.diag.affected_module), p('Occurrences', f.count + ' between ' + f.first + ' and ' + f.last + ' (' + f.level + ' in var/log/' + f.file + ')'), p('Log entry', f.sample), p('Fingerprint', f.fp), {type:'paragraph', content:[{type:'text', text:'Opened automatically by the n8n Magento Error Triage flow. One ticket per error type; spikes are added as comments.', marks:[{type:'em'}]}]} ]} } }); })() }}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      },
+      "id": "56982ca1-9353-435b-9062-f11f474128c2",
+      "name": "🎫 Jira · Create Bug",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3296,
+        320
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('⚙️ Config').first().json.jira_base }}/rest/api/3/issue/{{ $json.jira_key }}/comment",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: { type:'doc', version:1, content:[{ type:'paragraph', content:[{ type:'text', text: $json.why + ': ' + $json.f.count + ' occurrences between ' + $json.f.first + ' and ' + $json.f.last + '. Still happening.' }] }] } }) }}",
+        "options": {
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth"
+      },
+      "id": "a2fcdc95-91fb-4df6-b825-4e315ddbf11a",
+      "name": "🗨️ Jira · Comment on Spike",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3296,
+        520
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Record the outcome of one alert / ticket and remember it, so the same error is not re-alerted or re-ticketed.\nconst a = $('🔁 Loop Over Actions').item.json;\nconst r = $input.item.json || {};\nconst cfg = $('⚙️ Config').first().json;\nconst st = $getWorkflowStaticData('global');\nconst k = (st.fps || {})[a.fp];\nconst err = r.error ? String(r.error.message || r.error).slice(0, 160) : (r.errorMessages || r.errors) ? JSON.stringify(r.errorMessages || r.errors).slice(0, 160) : null;\nlet status, key = a.jira_key || null;\nif (a.kind === 'slack') { status = err ? 'failed: ' + err : 'sent'; if (!err && k) k.last_alert_at = new Date().toISOString(); }\nelse if (a.kind === 'jira_create') { if (r.key) { status = 'opened'; key = r.key; if (k) k.jira_key = r.key; } else status = 'failed: ' + (err || 'no issue key returned'); }\nelse { status = err ? 'failed: ' + err : 'commented'; if (!err && k) k.last_alert_at = k.last_alert_at || new Date().toISOString(); }\nreturn { json: { action_result: { kind: a.kind, fp: a.fp, why: a.why, status, jira_key: key, jira_url: key ? cfg.jira_base + '/browse/' + key : null } } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "id": "0f40af15-7fc0-4bc7-b48d-097121c7e311",
+      "name": "📋 Record Action Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3552,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const M = $('🧮 Merge Diagnosis & Plan').first().json;\nconst results = $input.all().map(i => i.json.action_result).filter(Boolean);\nconst f = M.findings;\nconst k = { errors: M.error_lines, distinct: f.length, new: f.filter(x => x.cls === 'NEW').length, spikes: f.filter(x => x.cls === 'SPIKE').length,\n  p1: f.filter(x => x.severity === 'P1').length, alerts: results.filter(r => r.kind === 'slack' && r.status === 'sent').length,\n  tickets: results.filter(r => r.status === 'opened').length, failed: results.filter(r => /^failed/.test(r.status)).length };\nconst ok = M.readable > 0;\nconst summary = !ok ? 'No log file could be read: nothing was checked.'\n  : `${M.mode.toUpperCase()}: ${k.errors} error lines, ${k.distinct} distinct (${k.new} new, ${k.spikes} spikes, ${k.p1} P1) in ${M.window.hours}h` + (M.mode === 'live' ? `; ${k.alerts} alerts, ${k.tickets} tickets, ${k.failed} failed.` : '; read-only, nothing sent.');\nreturn [{ json: { ok, summary, kpis: k, results, mode: M.mode, via: M.via } }];\n"
+      },
+      "id": "9ce3fd27-391c-4337-b491-55d94675e3b4",
+      "name": "📊 Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2320,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const M = $('🧮 Merge Diagnosis & Plan').first().json;\nconst R = $('📊 Build Report').first().json;\nconst cfg = $('⚙️ Config').first().json;\nconst esc = s => String(s ?? '').replace(/[&<>\"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst k = R.kpis, res = R.results;\nconst fmt = t => t ? String(t).replace('T', ' ').slice(0, 16) + ' UTC' : '?';\nconst sevC = s => s === 'P1' ? 'r' : s === 'P2' ? 'a' : 'n';\nconst pill = (t, c) => `<span class=\"pill ${c}\">${esc(t)}</span>`;\nconst actFor = fp => res.filter(r => r.fp === fp).map(r => r.jira_url ? `<a class=\"pill ${/^fail/.test(r.status) ? 'r' : 'g'}\" href=\"${esc(r.jira_url)}\" target=\"_blank\" rel=\"noopener\">${esc(r.kind === 'slack' ? 'Slack ' : 'Jira ')}${esc(r.status)} ${esc(r.jira_key || '')}</a>` : pill((r.kind === 'slack' ? 'Slack ' : 'Jira ') + r.status, /^fail/.test(r.status) ? 'r' : 'g')).join(' ');\nconst CLS = { NEW: ['b', 'NEW'], SPIKE: ['r', 'SPIKE'], ONGOING: ['n', 'ongoing'] };\nconst attention = M.findings.filter(x => x.cls !== 'ONGOING' || x.severity === 'P1');\nconst card = x => `\n<div class=\"card ${sevC(x.severity)}\">\n <div class=\"head\">${pill(x.severity, sevC(x.severity))} ${pill(CLS[x.cls][1], CLS[x.cls][0])} <div class=\"title\">${esc(x.diag.error_summary)}</div></div>\n <div class=\"meta\">${esc(x.diag.affected_module)} · <b>${x.count}×</b> in this window${x.baseline_per_h != null ? ` (usual ~${esc(x.baseline_per_h)}/h, now ${esc(x.rate_per_h)}/h)` : ''} · ${esc(x.level)} in ${esc(x.file)} · first ${esc(fmt(x.first))} · last ${esc(fmt(x.last))}</div>\n ${x.sev_note ? `<div class=\"sevnote\">🛡 ${esc(x.sev_note)}</div>` : ''}\n <div class=\"grid\"><div><label>Customer impact</label><p>${esc(x.diag.customer_impact)}</p><label>Root cause</label><p>${esc(x.diag.root_cause)}</p></div>\n <div><label>Fix</label><p class=\"fix\">${esc(x.diag.fix_recommendation)}</p><label>Diagnosed by</label><p>${x.diag.by === 'AI' ? '🤖 AI' + (x.diagnosed_now ? ' (just now)' : ' (cached)') : 'rules (no AI diagnosis yet)'}</p></div></div>\n <details><summary>Log entry</summary><pre>${esc(x.sample)}</pre></details>\n <div class=\"acts\">${actFor(x.fp) || (M.mode === 'live' ? '' : pill(M.mode === 'demo' ? 'demo: nothing sent' : 'preview: nothing sent', 'n'))}</div>\n</div>`;\nconst banner = M.mode === 'live' ? `<div class=\"banner g\"><b>LIVE scheduled scan.</b> New log lines since the previous scan were checked. Alerts and tickets are sent at most once per error type (cooldown ${esc(cfg.alert_cooldown_hours)}h).${M.bootstrap ? ' <b>First scan:</b> learned the last ' + esc(cfg.bootstrap_hours) + 'h as the baseline, no alerts sent.' : ''}</div>`\n  : M.mode === 'demo' ? `<div class=\"banner b\"><b>DEMO.</b> Reading the canned demo log (${esc(cfg.demo_log_path)}). Nothing is sent and nothing is remembered.</div>`\n  : `<div class=\"banner b\"><b>PREVIEW.</b> Read-only check of log lines written since the last scheduled scan (${esc(fmt(M.window.from))}). Nothing is sent and nothing is remembered. The scheduled scan runs every 10 minutes.</div>`;\nconst notes = M.notes.map(n => `<div class=\"note ${n.level}\">${n.level === 'error' ? '⛔' : n.level === 'warn' ? '⚠️' : 'ℹ️'} ${esc(n.text)}</div>`).join('');\nconst table = (rows, title, cols, hint) => !rows.length ? '' : `<details class=\"tbl\" ${title.startsWith('Seen') ? 'open' : ''}><summary>${esc(title)} <span>${rows.length}</span></summary>${hint ? `<p>${esc(hint)}</p>` : ''}<table><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr>${rows.map(r => `<tr>${cols.map(c => `<td>${c[1](r)}</td>`).join('')}</tr>`).join('')}</table></details>`;\nconst jiraCell = r => r.jira_key ? `<a href=\"${esc(cfg.jira_base + '/browse/' + r.jira_key)}\" target=\"_blank\" rel=\"noopener\">${esc(r.jira_key)}</a>` : '';\nconst html = `<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>Magento Error Triage</title><style>\n*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Arial,sans-serif;background:#0b1220;color:#e5e9f0}\n.wrap{max-width:1040px;margin:0 auto;padding:36px 16px 60px}.badge{display:inline-block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc;background:#0c2a40;border:1px solid #17496b;padding:5px 12px;border-radius:99px}\nh1{font-size:32px;margin:14px 0 6px}.sub{color:#8b98ad;margin-bottom:16px;line-height:1.5}h2{font-size:18px;margin:26px 0 12px}\n.banner{border-radius:12px;padding:12px 16px;margin-bottom:10px;font-size:14px;line-height:1.5}.banner.b{background:#0c2a40;border:1px solid #17496b}.banner.g{background:#0f3a2a;border:1px solid #1d6b4c}\n.note{border-radius:10px;padding:9px 14px;margin-bottom:8px;font-size:13px}.note.error{background:#3b1215;border:1px solid #7f1d1d;color:#fecaca}.note.warn{background:#2a2108;border:1px solid #5b4510;color:#fcd34d}.note.info{background:#131c2e;border:1px solid #1f2b42;color:#9aa7bb}\n.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:16px 0 8px}.kpi{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:16px 18px}.kpi b{display:block;font-size:26px;color:#fff;margin-bottom:4px}.kpi span{color:#8b98ad;font-size:12.5px}\n.card{background:#131c2e;border:1px solid #1f2b42;border-left:4px solid #64748b;border-radius:14px;padding:18px 20px;margin-bottom:14px}.card.r{border-left-color:#ef4444}.card.a{border-left-color:#f59e0b}\n.head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.title{font-size:17px;font-weight:700;flex:1;min-width:240px}.meta{color:#8b98ad;font-size:13px;margin:8px 0 10px;line-height:1.5}\n.sevnote{background:#2a2108;color:#fcd34d;border-radius:8px;padding:6px 10px;font-size:12.5px;margin-bottom:10px}\n.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}label{display:block;color:#6b7a92;font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-top:6px}p{margin:4px 0 8px;font-size:14px;line-height:1.5}.fix{color:#a7f3d0}\npre{white-space:pre-wrap;word-break:break-word;background:#0e1627;border-radius:8px;padding:10px;font-size:12px;color:#a9b4c6}details summary{cursor:pointer;color:#8b98ad;font-size:13px}\n.acts{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}.pill{display:inline-block;font-size:12px;font-weight:600;padding:4px 10px;border-radius:99px;text-decoration:none}\n.g{background:#0f3a2a;color:#6ee7b7}.a{background:#3d2a08;color:#fbbf24}.r{background:#3b1215;color:#fca5a5}.b{background:#0c2a40;color:#7dd3fc}.n{background:#1f2937;color:#9aa7bb}\n.tbl{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:14px 18px;margin-top:14px}.tbl summary{font-weight:600;color:#e5e9f0;font-size:14px}.tbl summary span{color:#8b98ad;font-weight:400;margin-left:6px}.tbl p{color:#8b98ad;font-size:13px}\ntable{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-top:1px solid #1f2b42;vertical-align:top}th{color:#6b7a92;font-weight:500}td a{color:#7dd3fc}\n.empty{background:#131c2e;border:1px solid #1f2b42;border-radius:14px;padding:20px;color:#6ee7b7}.foot{margin-top:28px;color:#6b7a92;font-size:12.5px;text-align:center;line-height:1.6}\n@media(max-width:760px){.kpis{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}}\n</style></head><body><div class=\"wrap\">\n<span class=\"badge\">miniOrange MCP for Magento · error triage</span>\n<h1>Magento Error Triage</h1>\n<div class=\"sub\">Window ${esc(fmt(M.window.from))} → ${esc(fmt(M.window.to))} (${esc(M.window.hours)}h) · ${M.files.map(f => esc(f.path.split('/').pop()) + (f.ok ? ` (${Math.round(f.bytes_read / 1024)} KB new)` : ' (unreadable)')).join(', ')}</div>\n${banner}${notes}\n${R.ok ? `<div class=\"kpis\">\n <div class=\"kpi\"><b>${k.errors}</b><span>Error lines in window</span></div>\n <div class=\"kpi\"><b>${k.new}</b><span>New error types</span></div>\n <div class=\"kpi\"><b>${k.spikes}</b><span>Spikes</span></div>\n <div class=\"kpi\"><b>${k.p1}</b><span>P1 (checkout / payment / DB)</span></div>\n <div class=\"kpi\"><b>${M.mode === 'live' ? k.alerts + ' / ' + k.tickets : '—'}</b><span>${M.mode === 'live' ? 'Alerts / tickets sent' : 'Alerts (read-only run)'}</span></div>\n</div>\n<h2>Needs attention</h2>\n${attention.map(card).join('') || (M.files.some(f => !f.ok) ? `<div class=\"note warn\">No new error types, spikes or P1 errors in the files that could be read. Fix the unreadable file above: this is not a full all-clear.</div>` : `<div class=\"empty\">✅ No new error types, spikes or P1 errors ${M.mode === 'demo' ? 'in the demo log' : 'since ' + esc(fmt(M.window.from))}.</div>`)}\n${table(M.findings.filter(x => x.cls === 'ONGOING' && x.severity !== 'P1'), 'Known errors in this window', [['Sev', r => pill(r.severity, sevC(r.severity))], ['Error', r => esc(r.diag.error_summary)], ['Count', r => r.count], ['Usual /h', r => esc(r.baseline_per_h ?? '')], ['Jira', jiraCell]], 'Already known and not spiking. No alert sent.')}\n${M.mode !== 'demo' ? table(M.ongoing24, 'Seen in the last 24 hours (from scheduled scans)', [['Sev', r => pill(r.severity, sevC(r.severity))], ['Error', r => esc(r.summary)], ['24h', r => r.count_24h], ['File', r => esc(r.file)], ['Jira', jiraCell]], '') : ''}\n${M.mode !== 'demo' ? table(M.quiet, 'P1/P2 errors quiet for 24h+ (probably fixed)', [['Sev', r => pill(r.severity, sevC(r.severity))], ['Error', r => esc(r.head)], ['Last seen', r => esc(fmt(r.last_seen))], ['Jira', jiraCell]], 'Close their tickets once confirmed.') : ''}` : ''}\n<div class=\"foot\">Code finds, counts and fingerprints errors; the AI only explains error types it has not seen before (diagnosis cached). Checkout, payment and database errors are always P1.<br>\n${M.bytes_read ? Math.round(M.bytes_read / 1024) + ' KB of new log scanned · ' : ''}AI: ${esc(M.ai_mode)} · the AI model · Slack ${M.slack_ready ? 'on' : 'off'} · Jira ${M.jira_ready ? 'on' : 'off'}</div>\n</div></body></html>`;\nconst bin = await this.helpers.prepareBinaryData(Buffer.from(html, 'utf8'), 'report.html', 'text/html');\nreturn [{ json: { ok: R.ok, summary: R.summary }, binary: { data: bin } }];\n"
+      },
+      "id": "4a614c5a-48ae-4245-b756-3a122f409c6c",
+      "name": "🎨 HTML page for browser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2544,
+        840
+      ]
+    },
+    {
+      "id": "fc89e209-a53f-47f6-93f2-e48ef148263c",
+      "name": "❓ Opened from Browser?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2784,
+        840
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "7309408f-e673-4e54-8d79-9e004632b456",
+              "leftValue": "={{ $('🎛️ Resolve Run Mode').first().json.via === 'webhook' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "0e7954a3-a01a-4c09-adfa-7c55cd24290d",
+      "name": "🖥️ Show Report",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3040,
+        840
+      ],
+      "parameters": {
+        "respondWith": "binary",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "responseCode": "={{ $('📊 Build Report').first().json.ok ? 200 : 502 }}"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "# 🛠️ Magento error log triage\n\n### How it works\n1. Every 10 minutes reads only the **new bytes** of Magento's `exception.log` and `system.log` (rotation-safe cursors).\n2. Groups lines into error types by a normalised fingerprint and classifies each as **NEW**, **SPIKE** (rate ≥ 5× its baseline) or ongoing.\n3. Only error types never seen before go to the AI, which explains root cause, customer impact and fix. Diagnoses are cached.\n4. Severity is rule-based: checkout, payment and database errors are always P1.\n5. Sends a Slack alert and opens (or comments on) one Jira bug per error type, with a cooldown so it never spams.\n6. The webhook shows a read-only HTML report; `?source=demo` reads a sample log.\n\n### Setup\n1. n8n must be able to read Magento's `var/log`. Mount it into the n8n container, e.g. `-v /path/to/magento/var/log:/magento-logs:ro`, and set `log_files` in Config.\n2. Create an **OpenAI** credential (or any OpenAI-compatible endpoint) and select it in the AI chat model node.\n3. Paste a Slack incoming-webhook URL in Config (`slack_webhook_url`).\n4. Optional: `enable_jira` = true plus a Jira **Basic Auth** credential (email + API token).\n5. Create a Basic Auth credential for the webhook trigger.\n6. Activate the workflow. The first scheduled run learns the last 24h silently, then alerts start.\n\n### Customization\nTune `spike_min_count`, `spike_factor`, `alert_cooldown_hours` and `max_ai_per_run` in Config. Self-hosted Magento only (needs log file access).",
+        "height": 820,
+        "width": 600,
+        "color": 1
+      },
+      "id": "c41baf4c-1597-4e2d-943c-76e718d0aeda",
+      "name": "Note 41e30f17",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Trigger & run mode\nSchedule = live (remembers state, alerts). Webhook and manual runs are read-only previews.",
+        "height": 570,
+        "width": 788,
+        "color": 7
+      },
+      "id": "04dba1aa-22f3-44fb-9383-cc5d16b6c29a",
+      "name": "Note bcfa6e09",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        110
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Read & fingerprint\nReads only new log bytes, groups lines into error types and detects new types and spikes.",
+        "height": 250,
+        "width": 500,
+        "color": 7
+      },
+      "id": "3063a20b-cd45-4646-a7df-60f339f749df",
+      "name": "Note 4496b61e",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        744,
+        270
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## AI diagnosis (new types only)\nAI explains root cause and fix once per error type; rules set severity and plan alerts.",
+        "height": 474,
+        "width": 836,
+        "color": 7
+      },
+      "id": "ef5bb602-6f60-4ac1-9abb-a1a1d61b6cd3",
+      "name": "Note 1a211b9f",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1224,
+        126
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Alert & track\nSlack alert plus one Jira bug per error type; spikes add a comment. Cooldown prevents repeats.",
+        "height": 610,
+        "width": 1732,
+        "color": 7
+      },
+      "id": "e49ba4ba-287e-4fd5-98e1-9ad2a1ce7f5d",
+      "name": "Note 03364d82",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2040,
+        30
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Report\nHTML triage report when opened from the browser. Returns 502 if no log file was readable.",
+        "height": 250,
+        "width": 980,
+        "color": 7
+      },
+      "id": "cb15155e-ba7e-4dd3-9570-69dc4c04d40c",
+      "name": "Note 17b17304",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2280,
+        710
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## ⚠️ Mount the logs first\nn8n needs read access to Magento var/log. Set log_files in Config to the mounted paths.",
+        "height": 190,
+        "width": 300,
+        "color": 3
+      },
+      "id": "a5aa9818-288b-43d3-90e7-84bb0b957458",
+      "name": "Note af984ec1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        212,
+        70
+      ]
+    }
+  ],
+  "connections": {
+    "▶️ Run Triage (Manual)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⏰ Every 10 min": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌐 Run Triage (Webhook)": {
+      "main": [
+        [
+          {
+            "node": "⚙️ Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⚙️ Config": {
+      "main": [
+        [
+          {
+            "node": "🎛️ Resolve Run Mode",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎛️ Resolve Run Mode": {
+      "main": [
+        [
+          {
+            "node": "📄 Read Magento Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📄 Read Magento Logs": {
+      "main": [
+        [
+          {
+            "node": "✂️ Scan New Log Lines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ Scan New Log Lines": {
+      "main": [
+        [
+          {
+            "node": "❓ Need AI Diagnosis?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Need AI Diagnosis?": {
+      "main": [
+        [
+          {
+            "node": "🤖 AI Agent · Error Triage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🧮 Merge Diagnosis & Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 AI Agent · Error Triage": {
+      "main": [
+        [
+          {
+            "node": "🧮 Merge Diagnosis & Plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧮 Merge Diagnosis & Plan": {
+      "main": [
+        [
+          {
+            "node": "❓ Anything to Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Anything to Send?": {
+      "main": [
+        [
+          {
+            "node": "✂️ Split Actions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "📊 Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ Split Actions": {
+      "main": [
+        [
+          {
+            "node": "🔁 Loop Over Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔁 Loop Over Actions": {
+      "main": [
+        [
+          {
+            "node": "📊 Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "❓ Slack Alert?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Slack Alert?": {
+      "main": [
+        [
+          {
+            "node": "💬 Slack · Send Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "❓ New Jira Ticket?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ New Jira Ticket?": {
+      "main": [
+        [
+          {
+            "node": "🎫 Jira · Create Bug",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🗨️ Jira · Comment on Spike",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "💬 Slack · Send Alert": {
+      "main": [
+        [
+          {
+            "node": "📋 Record Action Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎫 Jira · Create Bug": {
+      "main": [
+        [
+          {
+            "node": "📋 Record Action Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🗨️ Jira · Comment on Spike": {
+      "main": [
+        [
+          {
+            "node": "📋 Record Action Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Record Action Result": {
+      "main": [
+        [
+          {
+            "node": "🔁 Loop Over Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📊 Build Report": {
+      "main": [
+        [
+          {
+            "node": "🎨 HTML page for browser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎨 HTML page for browser": {
+      "main": [
+        [
+          {
+            "node": "❓ Opened from Browser?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "❓ Opened from Browser?": {
+      "main": [
+        [
+          {
+            "node": "🖥️ Show Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "🧠 AI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "🤖 AI Agent · Error Triage",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
