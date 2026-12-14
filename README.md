@@ -4,9 +4,9 @@ Ready-to-import [n8n](https://n8n.io) workflows for Magento 2 / Adobe Commerce s
 
 | Workflow | What it does | Runs | Needs |
 |---|---|---|---|
-| [🛡️ Fraud & order risk screening](docs/fraud-order-risk.md) | Scores every open order for fraud signals; an AI analyst gives HOLD / REVIEW / APPROVE / EXPEDITE with guardrails (unpaid orders are never cleared to ship). Optional Jira tasks. | On demand (manual / webhook) | miniOrange MCP, OpenAI-compatible LLM |
-| [🛠️ Error log triage](docs/error-log-triage.md) | Watches `exception.log` and `system.log`, detects new error types and spikes, AI explains root cause and fix, alerts Slack and opens one Jira bug per error type. | Every 10 min | Read access to Magento `var/log`, OpenAI-compatible LLM, Slack (optional Jira) |
-| [📊 Daily store report](docs/daily-store-report.md) | Morning briefing: **paid** revenue vs same weekday last week, 7-day trend, stock cover, late paid orders vs unpaid orders, AI insights with a fact-check, Slack summary and HTML report. | Daily 08:00 | miniOrange MCP, OpenAI-compatible LLM (optional Slack, Jira) |
+| [🛡️ Fraud & order risk screening](docs/fraud-order-risk.md) | Scores every open order with 9 fixed fraud rules; an AI investigator checks the riskiest orders against live store data with read-only MCP tools, and code accepts only findings backed by tool output (unpaid orders are never cleared). Optional Jira tasks, HTML report. | On demand (manual / webhook) | miniOrange MCP, OpenAI-compatible LLM (optional Jira) |
+| [🛠️ Error log triage](docs/error-log-triage.md) | Reads new `exception.log` / `system.log` errors over MCP (`admin_get_logs`), detects new error types and spikes, an AI agent diagnoses each one (looking up indexer / cache / stack traces via MCP), alerts Slack and opens one Jira bug per error type. 24 h HTML report. | Every 10 min | miniOrange MCP, OpenAI-compatible LLM (optional Slack, Jira) |
+| [📊 Daily store report](docs/daily-store-report.md) | Multi-agent briefing: 8 MCP calls in parallel, Sales / Inventory / Ops agents in separate lanes, a Chief of Staff agent builds the action plan, code computes the health score and guards the AI. Branded HTML report, optional Jira tasks. | On demand (manual / webhook) | miniOrange MCP, OpenAI-compatible LLM (optional Jira) |
 
 ## Design principles
 
@@ -26,16 +26,14 @@ Tested on **n8n 2.47.7** (self-hosted).
 
 ## Requirements
 
-- Magento 2.4.x / Adobe Commerce with the **miniOrange MCP Server for Magento** extension (fraud and daily report workflows). The MCP agent for your token must be allowed to call the tools listed in each guide.
-- An OpenAI API key or any OpenAI-compatible chat endpoint (e.g. a self-hosted model). The defaults use `gpt-4o-mini`.
-- Self-hosted n8n with the Magento log folder mounted (error triage only).
+- Magento 2.4.x / Adobe Commerce with the **miniOrange MCP Server for Magento** extension (all three workflows). The MCP agent for your token must be allowed to call the tools listed in each guide.
+- An OpenAI API key or any OpenAI-compatible chat endpoint. The workflows are set to `nvidia/nemotron-3-nano` on a self-hosted endpoint; change the model in the chat model nodes.
 
 ## Repository layout
 
 ```
 workflows/   n8n workflow JSON files (import these)
 docs/        setup guide per workflow
-samples/     sample Magento exception.log for the triage demo mode
 ```
 
 ## Support
